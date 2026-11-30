@@ -456,7 +456,7 @@ function textSummary(res) {
   const m = res.median;
   const L = [];
   L.push(
-    `ShowTrak Client perf — ${res.label} (v${res.version})${res.options.oldServer ? ' [old-server mode]' : ''}`
+    `ShowTrak Client perf - ${res.label} (v${res.version})${res.options.oldServer ? ' [old-server mode]' : ''}`
   );
   L.push(
     `runs: ${res.runs.length}, window ${res.options.duration}s after ${res.options.warmup}s warmup; medians shown`
@@ -464,7 +464,7 @@ function textSummary(res) {
   L.push(`startup to socket connect: ${m.startupMs} ms (first Heartbeat ${m.firstHeartbeatMs} ms)`);
   const cpu = m.cpuSeconds || {};
   L.push(
-    `CPU-seconds in window: total ${cpu.total} (${m.cpuPctOneCore}% of one core) — ` +
+    `CPU-seconds in window: total ${cpu.total} (${m.cpuPctOneCore}% of one core) - ` +
       Object.entries(cpu)
         .filter(([k]) => !['total', 'totalInclChildren', 'spawnedChildrenEstimate'].includes(k))
         .map(([k, v]) => `${k} ${v}`)
@@ -475,7 +475,7 @@ function textSummary(res) {
       `  + spawned children (est.) ${cpu.spawnedChildrenEstimate} => ${cpu.totalInclChildren} CPU-s incl. children`
     );
   L.push(
-    `RSS at end of window: total ${m.rssMB.total} MB — ` +
+    `RSS at end of window: total ${m.rssMB.total} MB - ` +
       Object.entries(m.rssMB)
         .filter(([k]) => k !== 'total')
         .map(([k, v]) => `${k} ${v}`)

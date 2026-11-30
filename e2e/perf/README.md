@@ -45,7 +45,7 @@ the client) and run the same commands with `--app` pointing at it. Each run writ
 `<out>.txt` summary. Work dirs (sandboxes, app logs, spawn traces) are under
 `work/`; add `--keep` to keep the Chromium profiles too.
 
-Useful options — client: `--duration 180 --warmup 15 --runs 3 --old-server
+Useful options - client: `--duration 180 --warmup 15 --runs 3 --old-server
 --no-config-window --config-open-secs 15 --config-after-close-secs 30 --no-spawn-hook`.
 Server: `--clients 100,300 --duration 180 --warmup 30 --ramp 15 --sdk 1 --webui 1
 --groups 10 --app-change-prob 0.02 --client-version 3.28.2 --port <p>
@@ -114,7 +114,7 @@ lifetime spawn count x spawns in the window; `cpuSeconds.totalInclChildren` adds
 - Adoption: the cheapest reliable route is to seed the sandboxed working DB. A prime
   boot creates `$HOME/Library/Application Support/ShowTrakServer/Storage/DB.sqlite`
   (schema, settings, SDK key); then per run `sqlite3` inserts `--groups` Groups and N
-  `Clients` rows (`perf-client-001…`, Slug, GroupID, Timestamp — what
+  `Clients` rows (`perf-client-001…`, Slug, GroupID, Timestamp - what
   `ClientManager.Create` writes), stamps `ShowFileInfo` with the app's version, copies
   the DB to `$HOME/Perf.ShowTrak` and writes `state.json` so the UI opens it as the
   current show (no Save-As / upgrade prompt). `load.unadopt` must be 0 and

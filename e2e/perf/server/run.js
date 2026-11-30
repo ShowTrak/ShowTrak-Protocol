@@ -542,23 +542,23 @@ async function runOnce(n, i, ctx) {
 
 function textSummary(res) {
   const L = [];
-  L.push(`ShowTrak Server perf — ${res.label} (v${res.version}), port ${res.port}`);
+  L.push(`ShowTrak Server perf - ${res.label} (v${res.version}), port ${res.port}`);
   for (const [n, sc] of Object.entries(res.scenarios)) {
     const m = sc.median;
     L.push('');
     L.push(
-      `N=${n} fake clients — ${sc.runs.length} runs, window ${res.options.duration}s after ${res.options.warmup}s warmup; medians`
+      `N=${n} fake clients - ${sc.runs.length} runs, window ${res.options.duration}s after ${res.options.warmup}s warmup; medians`
     );
     const cpu = m.cpuSeconds || {};
     L.push(
-      `CPU-seconds: total ${cpu.total} (${m.cpuPctOneCore}% of one core) — ` +
+      `CPU-seconds: total ${cpu.total} (${m.cpuPctOneCore}% of one core) - ` +
         Object.entries(cpu)
           .filter(([k]) => k !== 'total')
           .map(([k, v]) => `${k} ${v}`)
           .join(', ')
     );
     L.push(
-      `RSS end: total ${m.rssMB.total} MB — ` +
+      `RSS end: total ${m.rssMB.total} MB - ` +
         Object.entries(m.rssMB)
           .filter(([k]) => k !== 'total')
           .map(([k, v]) => `${k} ${v}`)
@@ -576,7 +576,7 @@ function textSummary(res) {
       );
     if (m.sdk)
       L.push(
-        `/sdk subscriber: ${m.sdk.eventsPerSec} events/s, ${m.sdk.bytesPerSec} B/s (${m.sdk.wireBytesPerSec} B/s wire) — top: ${Object.entries(
+        `/sdk subscriber: ${m.sdk.eventsPerSec} events/s, ${m.sdk.bytesPerSec} B/s (${m.sdk.wireBytesPerSec} B/s wire) - top: ${Object.entries(
           m.sdk.perChannel || {}
         )
           .slice(0, 4)
@@ -585,7 +585,7 @@ function textSummary(res) {
       );
     if (m.webui)
       L.push(
-        `/ui subscriber: ${m.webui.eventsPerSec} events/s, ${m.webui.bytesPerSec} B/s (${m.webui.wireBytesPerSec} B/s wire) — top: ${Object.entries(
+        `/ui subscriber: ${m.webui.eventsPerSec} events/s, ${m.webui.bytesPerSec} B/s (${m.webui.wireBytesPerSec} B/s wire) - top: ${Object.entries(
           m.webui.perChannel || {}
         )
           .slice(0, 4)

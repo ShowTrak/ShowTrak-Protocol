@@ -1,7 +1,7 @@
 // Removes Chromium's UI translations that this app never shows.
 //
 // Electron ships one Chromium locale pack per language (~55 of them, plus
-// gendered variants on macOS) — about 45 MB, a sixth of the installed app. They
+// gendered variants on macOS) - about 45 MB, a sixth of the installed app. They
 // translate Chromium's own strings (context menus, dialogs, error pages); the
 // app's UI is English and does not use them. Chromium falls back to en-US when
 // the system language's pack is missing, so removing the others changes nothing
