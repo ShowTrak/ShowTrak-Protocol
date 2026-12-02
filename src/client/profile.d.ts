@@ -11,20 +11,34 @@
 import type { UpdateChannel } from '../app';
 import type { VariablePayload } from '../variables';
 
-/** Where a client's hardware identity was derived from, best first. */
-export type IdentitySource = 'firmware' | 'mac' | 'random';
+/**
+ * Where a client's hardware identity was derived from, best first. `vmmac` is a
+ * virtual machine's hypervisor-assigned network addresses, used only when there
+ * is no firmware id and no physical network card (Client 3.31.0 and later).
+ */
+export type IdentitySource = 'firmware' | 'mac' | 'vmmac' | 'random';
+
+/** An identity source that has evidence behind it. */
+export type EvidencedIdentitySource = Exclude<IdentitySource, 'random'>;
 
 /**
  * The identity block inside Profile.json. `Witness` is the evidence the UUID
- * was derived from (a lower-cased firmware id, or physical MACs joined by
- * `|`), re-checked against live hardware on every boot to detect a cloned disk
+ * was derived from (a lower-cased firmware id, or MACs joined by `|`),
+ * re-checked against live hardware on every boot to detect a cloned disk
  * image; null only for a random identity.
+ *
+ * A random identity can later be "pinned": the UUID stays as it is, and the
+ * evidence first seen for this machine goes in `PinnedSource`/`PinnedWitness`
+ * so a later clone of the disk is still caught. `Source` stays 'random' so an
+ * older Client reading the profile keeps the UUID too.
  */
 export interface ProfileIdentity {
   Version: number;
   Source: IdentitySource;
   Witness: string | null;
   ResolvedAt: number;
+  PinnedSource?: EvidencedIdentitySource;
+  PinnedWitness?: string;
 }
 
 /** The server the client is adopted to. */
