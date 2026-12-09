@@ -597,8 +597,12 @@ export interface ClientVitalsHistory {
   Ram: FreeKioskMetricSample[];
 }
 
-/** Why the server is refusing a client's connection (see ClientView.EncryptionBlock). */
-export type ClientEncryptionBlock = 'required' | 'key';
+/**
+ * Why a client and the server are not talking (see ClientView.EncryptionBlock).
+ * 'required' and 'key' are the server refusing the client; 'certificate'
+ * (Server 3.38.0+) is the client refusing the server.
+ */
+export type ClientEncryptionBlock = 'required' | 'key' | 'certificate';
 
 /** Renderer-facing serialized client (superset across desktop + web surfaces). */
 export interface ClientView {
@@ -641,7 +645,9 @@ export interface ClientView {
    * Set while the server is refusing this client's connection: 'required' when
    * encryption is required and the client connected without it (an older
    * client, or one that has not switched yet), 'key' when the key it presented
-   * is not the one this server has for it.
+   * is not the one this server has for it. 'certificate' is the other way
+   * round: the client keeps starting encrypted connections and abandoning
+   * them, which is what one does that pinned a different server's certificate.
    */
   EncryptionBlock?: ClientEncryptionBlock | null;
   /**

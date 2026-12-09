@@ -29,8 +29,11 @@
  *   - `unencrypted`    the connection to the server is not encrypted
  *   - `unsupported`    this machine has no way to do it (no sudo; a Windows
  *                      account that is not an administrator)
+ *   - `start-failed`   the helper is installed and the system would not start
+ *                      it; the client keeps trying on its own
  */
-export type ElevationUnavailableReason = 'not-installed' | 'unencrypted' | 'unsupported';
+export type ElevationUnavailableReason =
+  'not-installed' | 'unencrypted' | 'unsupported' | 'start-failed';
 
 /** How a client gets administrator rights. */
 export type ElevationMode = 'native' | 'helper';

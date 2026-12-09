@@ -188,6 +188,8 @@ export interface ServerIdentityState {
   Fingerprint: string;
   /** Set while an imported identity is waiting for a restart to take effect. */
   PendingImportFingerprint: string | null;
+  /** The Client Encryption setting in force: 'Off', 'Preferred' or 'Required'. */
+  ClientEncryption?: string | null;
 }
 
 /** What an identity file says about itself. */
@@ -202,17 +204,28 @@ export interface ServerIdentityFileInfo {
   ClientKeyCount: number;
   /** True when it is the identity this server already has. */
   IsCurrent: boolean;
+  /**
+   * The Client Encryption setting the file carries ('Off', 'Preferred' or
+   * 'Required'), which importing it puts in force. Null when it carries none.
+   */
+  ClientEncryption?: string | null;
+  /** This server's own setting now, to say what importing would change. */
+  CurrentClientEncryption?: string | null;
 }
 
 export interface ServerIdentityExportResult {
   FilePath: string;
   Fingerprint: string;
   ClientKeyCount: number;
+  /** The Client Encryption setting written into the file. */
+  ClientEncryption?: string | null;
 }
 
 export interface ServerIdentityImportResult {
   /** The certificate this server will have after a restart. */
   Fingerprint: string;
+  /** The Client Encryption setting it will have after a restart, when the file carries one. */
+  ClientEncryption?: string | null;
 }
 
 /** How a show file opened from the operating system arrived: it launched the app, or reached it running. */
