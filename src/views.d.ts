@@ -26,6 +26,7 @@ import type {
 } from './telemetry';
 import type { Vitals } from './vitals';
 import type { ClientTerminalView } from './terminal';
+import type { ClientElevationView } from './elevation';
 import type { IntegratedAction } from './integrated';
 import type { Setting, SettingGroup, UpdateChannel } from './app';
 import type { ScriptConfirmationLevel, ScriptConsoleFilter } from './scripts';
@@ -649,6 +650,12 @@ export interface ClientView {
    * ShowTrak Clients.
    */
   Terminal?: ClientTerminalView | null;
+  /**
+   * Whether a script can be run as administrator on this client, and why not
+   * when it cannot. Absent on servers before 3.38.0 and for things that are
+   * not ShowTrak Clients.
+   */
+  Elevation?: ClientElevationView | null;
   Vitals?: Vitals | null;
   /**
    * When the client's operating system last booted (ms since epoch), derived
@@ -798,6 +805,8 @@ export interface ScriptManagerEntry {
   confirm: boolean;
   timeoutMs: number;
   enabled: boolean;
+  /** Whether the script runs as administrator on a client. */
+  elevated: boolean;
   valid: boolean;
   parseError: string | null;
   platforms: Record<string, string>;
@@ -815,6 +824,8 @@ export interface ScriptEditable {
   confirmation: ScriptConfirmationLevel;
   timeoutMs: number;
   enabled: boolean;
+  /** Run as administrator on the client (root on macOS and Linux, elevated on Windows). */
+  elevated: boolean;
   platforms: Record<string, string>;
   arguments: Record<string, string>;
   consoleFilter: ScriptConsoleFilter;

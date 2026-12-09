@@ -102,6 +102,12 @@ export interface ScriptConfig {
   Platforms: ScriptPlatformMap;
   Arguments: ScriptPlatformMap;
   ConsoleFilter: ScriptConsoleFilter;
+  /**
+   * Run as administrator on the client: root on macOS and Linux, elevated on
+   * Windows (Server 3.38.0+). Written only when true, so a script that does
+   * not ask for it reads the same to every release.
+   */
+  Elevated?: true;
   [key: string]: unknown;
 }
 
@@ -125,6 +131,12 @@ interface ScriptCatalogEntryFields {
   CompatiblePlatforms: string[];
   Files: ScriptFileEntry[];
   isEnabled: boolean;
+  /**
+   * Whether the script runs as administrator on a client (see
+   * `ScriptConfig.Elevated`). False for one that does not ask for it, and for
+   * an invalid script.
+   */
+  Elevated: boolean;
   /** What normalising Script.json repaired; empty when nothing needed it. */
   ValidationErrors: string[];
   /**
@@ -207,6 +219,7 @@ export interface LegacyScriptCatalogEntry {
   Arguments?: undefined;
   CompatiblePlatforms?: undefined;
   ConsoleFilter?: undefined;
+  Elevated?: undefined;
   ValidationErrors?: undefined;
   Config?: undefined;
   ParseError?: undefined;
@@ -230,6 +243,12 @@ interface ScriptCatalogWireFields {
   CompatiblePlatforms: string[];
   Files: ScriptFileEntry[];
   isEnabled: boolean;
+  /**
+   * Server 3.38.0+. Whether the script runs as administrator. A client uses it
+   * for the runs it starts itself (the tray, run on launch); for a run the
+   * server asks for, `ExecuteScriptOptions.Elevated` decides.
+   */
+  Elevated?: boolean;
   ValidationErrors: string[];
   // Legacy-only (Server 3.0.0 - 3.2.x). Declared so a reader can test for them on the union.
   Path?: undefined;

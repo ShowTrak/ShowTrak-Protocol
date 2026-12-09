@@ -133,6 +133,7 @@ export declare class Script implements ScriptCatalogScript {
   CompatiblePlatforms: string[];
   Files: ScriptFileEntry[];
   isEnabled: boolean;
+  Elevated: boolean;
   isValid: true;
   ValidationErrors: string[];
   Config: ScriptConfig;
@@ -153,6 +154,7 @@ export declare class InvalidScript implements ScriptCatalogInvalidScript {
   CompatiblePlatforms: string[];
   Files: ScriptFileEntry[];
   isEnabled: boolean;
+  Elevated: boolean;
   isValid: false;
   ParseError: string;
   RawText: string;
@@ -161,3 +163,15 @@ export declare class InvalidScript implements ScriptCatalogInvalidScript {
 }
 
 export type _ClassesAreCatalog = Expect<Extends<Script | InvalidScript, ScriptCatalogEntry>>;
+
+// ---- Run as administrator (Server 3.38.0+) -----------------------------------------
+
+// Script.json holds the setting only when it is on, so a script that does not
+// ask for it reads the same to every release.
+export type _ElevatedOnlyWhenOn = Expect<Equal<ScriptConfig['Elevated'], true | undefined>>;
+// The current Server always says; an older one's entry says nothing, and a
+// client has to read both.
+export type _CurrentAlwaysSays = Expect<Equal<ScriptCatalogScript['Elevated'], boolean>>;
+export type _WireMaySayNothing = Expect<
+  Equal<ScriptCatalogWireScript['Elevated'], boolean | undefined>
+>;

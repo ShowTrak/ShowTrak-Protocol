@@ -71,6 +71,33 @@ export interface ServerLinkStatus {
   Encrypted: boolean;
 }
 
+/**
+ * Administrator rights on this machine, as the config window shows them
+ * (Client 3.32.0+): whether the server can have a script or a Live Terminal run
+ * as administrator here, and what installing the helper that allows it takes.
+ */
+export interface ElevationStatus {
+  /**
+   * `native`: this app itself runs as administrator, and needs no helper.
+   * `helper`: the administrator helper is installed. `none`: neither, so
+   * nothing runs as administrator here.
+   */
+  Mode: 'native' | 'helper' | 'none';
+  /** Whether the helper can be installed from the config window. */
+  CanInstall: boolean;
+  /** Whether the helper is something this app installed and can remove. */
+  CanRemove: boolean;
+  /** One line on where things stand, or why the helper cannot be installed. */
+  Detail: string;
+  /**
+   * What to run as administrator to install the helper by hand, on a machine
+   * where this app has no way to ask for approval itself. Null otherwise.
+   */
+  ManualCommand: string | null;
+  /** True while an install or a removal is waiting on the system's approval. */
+  Busy: boolean;
+}
+
 /** Everything the config window needs to paint its first frame (`Loaded`). */
 export interface LoadedSnapshot {
   Profile: ClientProfile;
@@ -82,6 +109,7 @@ export interface LoadedSnapshot {
   UpdateChannel: UpdateChannel;
   /** Whether the server may open a Live Terminal on this machine. */
   TerminalAllowed: boolean;
+  Elevation: ElevationStatus;
 }
 
 // ---- Channels ---------------------------------------------------------------
@@ -110,6 +138,16 @@ export interface InvokeMap {
    * session that is open. Answers the value now in force.
    */
   'Terminal:SetAllowed': { Args: [Allowed: boolean]; Result: IpcResult<boolean> };
+  /**
+   * Install the administrator helper. Asks for an administrator's approval at
+   * this machine; answers how things stand once that is over.
+   */
+  'Elevation:Install': { Args: []; Result: IpcResult<ElevationStatus> };
+  /**
+   * Remove the administrator helper. Nobody is asked: the helper removes
+   * itself, with the rights it is about to give up.
+   */
+  'Elevation:Remove': { Args: []; Result: IpcResult<ElevationStatus> };
 }
 
 /** The config window's invoke allowlist (INVOKE_CHANNELS in src/preload.ts). */
@@ -132,6 +170,7 @@ export interface PushMap {
   ProcessMonitorStatus: [Status: ProcessMonitorStatus];
   ServerRecoveryStatus: [Status: ServerRecoveryStatus];
   ServerLinkStatus: [Status: ServerLinkStatus];
+  ElevationStatus: [Status: ElevationStatus];
 }
 
 /** The config window's subscribe allowlist (SUBSCRIBE_CHANNELS in src/preload.ts). */
@@ -154,6 +193,11 @@ export interface ClientPreloadAPI {
   InstallAppUpdate(): Promise<IpcResult<true>>;
   /** Allow or refuse Live Terminal sessions from the server. */
   SetTerminalAllowed(Allowed: boolean): Promise<IpcResult<boolean>>;
+  /** Install the administrator helper (asks for approval at this machine). */
+  InstallAdministratorHelper(): Promise<IpcResult<ElevationStatus>>;
+  /** Remove the administrator helper (asks for approval at this machine). */
+  RemoveAdministratorHelper(): Promise<IpcResult<ElevationStatus>>;
+  OnElevationStatus(callback: (status: ElevationStatus) => void): Unsubscribe;
   OnAppUpdateStatus(callback: (status: AppUpdateStatus) => void): Unsubscribe;
   OnProcessMonitorStatus(callback: (status: ProcessMonitorStatus) => void): Unsubscribe;
   OnServerRecoveryStatus(callback: (status: ServerRecoveryStatus) => void): Unsubscribe;
@@ -178,6 +222,9 @@ export interface ClientPreloadChannels {
   SetUpdateChannel: 'AppUpdate:SetChannel';
   InstallAppUpdate: 'AppUpdate:Install';
   SetTerminalAllowed: 'Terminal:SetAllowed';
+  InstallAdministratorHelper: 'Elevation:Install';
+  RemoveAdministratorHelper: 'Elevation:Remove';
+  OnElevationStatus: 'ElevationStatus';
   OnAppUpdateStatus: 'AppUpdate:Status';
   OnProcessMonitorStatus: 'ProcessMonitorStatus';
   OnServerRecoveryStatus: 'ServerRecoveryStatus';

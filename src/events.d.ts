@@ -39,6 +39,7 @@ import type {
   TerminalOpenResult,
   TerminalSessionID,
 } from './terminal';
+import type { ElevationAvailability, ExecuteScriptOptions } from './elevation';
 
 /** Events emitted by the client and handled by the server. */
 export interface ClientToServerEvents {
@@ -158,6 +159,12 @@ export interface ClientToServerEvents {
   TerminalOutput: (sessionId: TerminalSessionID, data: string) => void;
   /** A terminal session is over. Sent exactly once per opened session. */
   TerminalExit: (sessionId: TerminalSessionID, info: TerminalExitInfo) => void;
+  /**
+   * Whether this client can run things as administrator. Only sent to a server
+   * that advertises `Elevation`: on connect, and again whenever the answer
+   * changes. A client that predates the feature never sends it.
+   */
+  ElevationAvailability: (availability: ElevationAvailability) => void;
 }
 
 /** Events emitted by the server and handled by the client. */
@@ -183,11 +190,17 @@ export interface ServerToClientEvents {
    * that waited its turn behind another runs with the values that were current
    * when it actually started. It is optional purely for wire compatibility: an
    * older server omits it and the client falls back to its pushed cache.
+   *
+   * `options` (Server 3.38.0+) says how to run it: as administrator, or not.
+   * Sent with every run. An older client ignores the argument, so a script set
+   * to run as administrator is never sent to one: the run fails on the server
+   * with the reason instead.
    */
   ExecuteScript: (
     requestId: ExecutionRequestID,
     scriptId: string,
-    variables?: VariableEnvironment
+    variables?: VariableEnvironment,
+    options?: ExecuteScriptOptions
   ) => void;
   TriggerIntegratedEvent: (requestId: ExecutionRequestID, eventId: string) => void;
   /**

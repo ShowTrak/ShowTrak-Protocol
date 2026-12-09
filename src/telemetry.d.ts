@@ -531,6 +531,12 @@ export interface ServerCapabilities {
    * A client reports `TerminalAvailability` only to a server that says so.
    */
   Terminal?: boolean;
+  /**
+   * Whether the server understands administrator rights on a client (Server
+   * 3.38.0+): `ElevationAvailability`, and a script run as administrator. A
+   * client reports `ElevationAvailability` only to a server that says so.
+   */
+  Elevation?: boolean;
 }
 
 /**

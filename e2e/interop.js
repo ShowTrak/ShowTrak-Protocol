@@ -15,6 +15,7 @@ const { startStack, waitClientOnline, logProblems, CLIENT_SLUG } = require('./li
 const { rendererEval } = require('./lib/cdp');
 const { checkEncryption } = require('./lib/encryption');
 const { checkTerminal } = require('./lib/terminal');
+const { checkElevation } = require('./lib/elevation');
 
 const opts = U.parseArgs(process.argv.slice(2), {
   server: null,
@@ -24,10 +25,21 @@ const opts = U.parseArgs(process.argv.slice(2), {
   out: null,
   // A packaged Client's executable to run instead of `electron <client dir>`.
   clientExe: '',
+  // 'direct': start the client so that its administrator helper runs as this
+  // account (source runs only). Everything about running as administrator is
+  // then checked except the rights themselves, on a machine where nobody can
+  // type an administrator's password.
+  elevation: '',
+  // A work folder of your choosing instead of a fresh one under work/. It is
+  // emptied first. For a run whose paths must be the same as the last one's:
+  // an administrator helper installed for the client of one run (Windows
+  // names its task after where the client keeps its files) is then still the
+  // helper of the next.
+  work: '',
 });
 if (!opts.server || !opts.client) {
   console.error(
-    'usage: node interop.js --server <dir> --client <dir> [--client-exe <packaged app>] [--label name] [--secs 30]'
+    'usage: node interop.js --server <dir> --client <dir> [--client-exe <packaged app>] [--elevation direct] [--work <dir>] [--label name] [--secs 30]'
   );
   process.exit(2);
 }
@@ -43,7 +55,14 @@ const REQUIRED_TELEMETRY = [
 ];
 
 async function main() {
-  const work = U.workDir(`interop-${opts.label}`);
+  let work;
+  if (opts.work) {
+    work = path.resolve(String(opts.work));
+    fs.rmSync(work, { recursive: true, force: true });
+    fs.mkdirSync(work, { recursive: true });
+  } else {
+    work = U.workDir(`interop-${opts.label}`);
+  }
   const checks = new U.Checks(opts.label);
   const devtools = await U.freePort();
   const stack = await startStack({
@@ -52,6 +71,7 @@ async function main() {
     clientExe: opts.clientExe ? path.resolve(String(opts.clientExe)) : '',
     work,
     devtools,
+    clientEnv: opts.elevation === 'direct' ? { SHOWTRAK_ELEVATION_TEST: 'direct' } : null,
   });
   const result = {
     label: opts.label,
@@ -128,6 +148,9 @@ async function main() {
 
     // --- Scripts: deploy, run, fail, console output ------------------------------
     const executionsOnSdk = U.atLeast(stack.server.version, '3.34.0');
+    // Each run answers with its own execution: two runs of one script a
+    // moment apart are told apart by what has already been handed back.
+    const handedBack = new Set();
     const runAndSettle = async (scriptSlug) => {
       const ack = await command('script.client', { slug: CLIENT_SLUG, scriptSlug });
       if (!ack.ok) return { ack };
@@ -139,11 +162,13 @@ async function main() {
               e.Script &&
               e.Script.ID === scriptSlug &&
               e.Status !== 'Pending' &&
-              e.Timer.Start >= started - 2000
+              e.Timer.Start >= started - 2000 &&
+              !handedBack.has(e.RequestID)
           ),
         30000,
         200
       );
+      if (exec) handedBack.add(exec.RequestID);
       return { ack, exec };
     };
     if (!executionsOnSdk) {
@@ -221,7 +246,17 @@ async function main() {
     });
 
     // --- Live Terminal (Server 3.38+, Client 3.32+) ---------------------------------
-    await checkTerminal({ stack, checks, devtools, result });
+    await checkTerminal({ stack, checks, devtools, result, mode: opts.elevation });
+
+    // --- Run as administrator (Server 3.38+, Client 3.32+) ---------------------------
+    await checkElevation({
+      stack,
+      checks,
+      devtools,
+      result,
+      run: executionsOnSdk ? runAndSettle : null,
+      mode: String(opts.elevation || ''),
+    });
 
     // --- Nothing went wrong along the way ----------------------------------------
     const died = stack.launches

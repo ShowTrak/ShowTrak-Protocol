@@ -40,6 +40,17 @@ function sudoNeedsNoPassword() {
   });
 }
 
+// Whether sudo turns this account away outright: it is in none of sudo's rules,
+// so there is no password that would let it in and sudo says so and stops.
+function sudoRefusesAccount() {
+  if (WINDOWS) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    execFile('sudo', ['-n', '-v'], { timeout: 10000 }, (err, _stdout, stderr) =>
+      resolve(!!err && /may not run sudo|not in the sudoers|not allowed/i.test(String(stderr)))
+    );
+  });
+}
+
 /**
  * The keyboard, with the Terminal tab connected: real key presses, because a
  * shell completes names on Tab and a page moves focus with it. (A key event
@@ -184,8 +195,10 @@ async function checkKeys({ checks, devtools, shell }) {
  * @param {object} o.checks    U.Checks
  * @param {number} o.devtools  DevTools port of the server renderer
  * @param {object} o.result    run result, for extra detail
+ * @param {string} [o.mode]    'direct' when the client's helper is being tried
+ *   out without administrator rights (see elevation.js)
  */
-async function checkTerminal({ stack, checks, devtools, result }) {
+async function checkTerminal({ stack, checks, devtools, result, mode = '' }) {
   const serverHas = U.atLeast(stack.server.version, SERVER_SINCE);
   const clientHas = U.atLeast(stack.client.version, CLIENT_SINCE);
   if (!serverHas) {
@@ -335,8 +348,17 @@ async function checkTerminal({ stack, checks, devtools, result }) {
   // --- Every shell on offer ------------------------------------------------------------
   // Each is a different program started a different way; one that does not
   // start, or stops at once, should not be in the list.
+  //
+  // The administrator shell is sudo, unless the client has its administrator
+  // helper, which then starts it. For an account sudo turns away outright, sudo
+  // says so and stops: that shell is left out here and below.
+  const byHelper = await evaluate(
+    `window.API.GetClient(${uuid}).then((c) => !!(c && c.Elevation && c.Elevation.Available && c.Elevation.Mode === 'helper'))`
+  ).catch(() => false);
+  const turnedAway = !byHelper && (await sudoRefusesAccount());
   const started = [];
   for (const shell of offered ? offered.Shells : []) {
+    if (turnedAway && shell.ID === 'administrator') continue;
     reply = await open(shell.ID);
     const up = Array.isArray(reply) && !reply[0] && reply[1] && reply[1].Shell.ID === shell.ID;
     // A prompt (or anything at all) and no exit: it is running and waiting.
@@ -361,16 +383,31 @@ async function checkTerminal({ stack, checks, devtools, result }) {
   // Offered where the machine has sudo, and only ever opened by name. What sudo
   // does next is the machine's business: it lets this account straight in, or
   // asks for its password first. Nothing is typed at a password prompt.
-  const root = offered ? offered.Shells.find((shell) => shell.ID === 'administrator') : null;
+  //
+  // On Windows the shell is driven only when it is the administrator helper's
+  // (the client says it has one): Windows' own sudo may ask at the machine's
+  // screen, where nobody is. The helper's shells join the list once the client
+  // has asked about its helper, so the list is read again here.
+  const latest = (await view()) || offered;
+  const shells = latest && Array.isArray(latest.Shells) ? latest.Shells : [];
+  const root = shells.find((shell) => shell.ID === 'administrator') || null;
+  const driven = !!root && (!WINDOWS || byHelper) && !turnedAway;
   const passwordless = !WINDOWS && !!root && (await sudoNeedsNoPassword());
-  if (!root || WINDOWS) {
-    checks.skip('administrator terminal', root ? 'not driven on Windows' : 'none offered here');
+  if (!driven) {
+    checks.skip(
+      'administrator terminal',
+      !root
+        ? 'none offered here'
+        : turnedAway
+          ? 'sudo turns this account away'
+          : 'Windows may ask at the screen of the machine'
+    );
   } else {
     checks.add('the administrator shell is offered marked as one', root.Elevated === true, root);
     checks.add(
       'no ordinary shell is marked as an administrator one',
-      offered.Shells.every((shell) => shell.ID === 'administrator' || shell.Elevated !== true),
-      offered.Shells
+      shells.every((shell) => /^administrator/.test(shell.ID) || shell.Elevated !== true),
+      shells
     );
     reply = await open(root.ID);
     const up = Array.isArray(reply) && !reply[0] && reply[1];
@@ -379,7 +416,20 @@ async function checkTerminal({ stack, checks, devtools, result }) {
       !!up && up.Shell.ID === 'administrator' && up.Shell.Elevated === true,
       reply
     );
-    if (up && passwordless) {
+    if (up && WINDOWS) {
+      // PowerShell works the answer out, so it cannot be the echo of the typing.
+      await U.sleep(1500);
+      await type(
+        'echo "ADMIN-$(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))-END"\r'
+      );
+      const high = await untilOutput(/ADMIN-True-END/, 20000);
+      checks.add(
+        'the administrator terminal has administrator rights',
+        !!high,
+        (await output()).slice(-300)
+      );
+    } else if (up && (passwordless || (byHelper && mode !== 'direct'))) {
+      // sudo straight in, or the client's helper, which is root already.
       await U.sleep(1500);
       await type('echo "UID-$(id -u)-END"\r');
       const isRoot = await untilOutput(/UID-0-END/, 15000);
@@ -387,6 +437,15 @@ async function checkTerminal({ stack, checks, devtools, result }) {
         'the administrator terminal is a root shell',
         !!isRoot,
         (await output()).slice(-300)
+      );
+    } else if (up && byHelper) {
+      // Tried out without the rights: the helper is this account's own, and
+      // so is its shell.
+      const prompt = await untilOutput(/\S/, 10000);
+      checks.add(
+        'the administrator terminal is a shell started by the helper',
+        !!prompt && !(await exit()),
+        (await output()).slice(-200)
       );
     } else if (up) {
       const asked = await untilOutput(/\S/, 10000);
@@ -401,7 +460,36 @@ async function checkTerminal({ stack, checks, devtools, result }) {
       await untilExit(10000);
     }
     await untilView((v) => !v.Active, 5000);
-    result.terminal.administrator = passwordless ? 'root shell' : 'password prompt';
+
+    // Command Prompt beside PowerShell (the helper's, on Windows). "set /a"
+    // does the sum, so the second line is never the echo of the typing either.
+    const prompt = shells.find((shell) => shell.ID === 'administrator-cmd');
+    if (WINDOWS && prompt) {
+      reply = await open(prompt.ID);
+      const cmdUp = Array.isArray(reply) && !reply[0] && reply[1];
+      if (cmdUp) {
+        await U.sleep(1500);
+        await type('whoami /groups | find "S-1-16-12288" >nul && (echo CMD-HIGH& set /a 6*7)\r');
+      }
+      const high = cmdUp ? await untilOutput(/CMD-HIGH\s*[\r\n]+\s*42/, 20000) : null;
+      checks.add(
+        'Command Prompt as administrator opens with administrator rights',
+        !!cmdUp && cmdUp.Shell.Elevated === true && !!high,
+        cmdUp ? (await output()).slice(-300) : reply
+      );
+      if (cmdUp) {
+        await evaluate(`window.API.CloseTerminal(window.__stTerm.session)`);
+        await untilExit(10000);
+      }
+      await untilView((v) => !v.Active, 5000);
+    }
+    result.terminal.administrator = WINDOWS
+      ? 'administrator shell'
+      : passwordless || (byHelper && mode !== 'direct')
+        ? 'root shell'
+        : byHelper
+          ? 'helper shell, without the rights'
+          : 'password prompt';
   }
 
   // --- The Terminal tab ------------------------------------------------------------------
@@ -502,7 +590,7 @@ async function checkTerminal({ stack, checks, devtools, result }) {
   // --- Administrator rights, from the tab ---------------------------------------------
   // Picked by name and connected to, the pane says what it is. Opening the tab
   // afresh is not asking for one: that only ever starts the default shell.
-  if (root && !WINDOWS) {
+  if (driven) {
     const pane = () =>
       evaluate(
         `(() => ({
@@ -531,7 +619,8 @@ async function checkTerminal({ stack, checks, devtools, result }) {
     const elevated = await U.poll(
       async () => {
         const now = await pane();
-        return now && /^Connected - Administrator/.test(now.status) ? now : null;
+        // "Administrator", or on Windows "PowerShell (administrator)".
+        return now && /^Connected - .*administrator/i.test(now.status) ? now : null;
       },
       20000,
       300
@@ -571,7 +660,7 @@ async function checkTerminal({ stack, checks, devtools, result }) {
     checks.add(
       'opening the tab again starts an ordinary shell, not the administrator one',
       !!again &&
-        !/Administrator/.test(again.status) &&
+        !/administrator/i.test(again.status) &&
         again.badge === false &&
         again.outlined === false &&
         again.picked !== 'administrator',

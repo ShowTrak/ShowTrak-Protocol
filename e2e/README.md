@@ -53,6 +53,10 @@ node interop.js --server ../../ShowTrakServer --client /tmp/st/client-latest
 node interop.js --server ../../ShowTrakServer --client ../../ShowTrakClient \
   --client-exe "../../ShowTrakClient/out/ShowTrak Client-darwin-arm64/ShowTrak Client.app/Contents/MacOS/showtrak-client"
 
+# One pair, trying out "Run as Administrator" on a machine where the Client has
+# no way to get administrator rights (see "Run as administrator" below)
+node interop.js --server ../../ShowTrakServer --client ../../ShowTrakClient --elevation direct
+
 # The matrix
 node matrix.js --server ../../ShowTrakServer --client ../../ShowTrakClient \
   --old-server /tmp/st/server-latest --old-client /tmp/st/client-latest
@@ -72,6 +76,23 @@ On Linux the apps need a display: prefix the command with `xvfb-run -a`.
 Run output (sandboxes, app logs, `result.json`) goes to `e2e/work/`, or
 `$ST_E2E_WORK`. It is gitignored: it holds the machine's hostname, addresses and
 paths.
+
+## Run as administrator
+
+From Server 3.38 and Client 3.32, `interop.js` also checks scripts that are set to
+run as administrator. How far it gets depends on the machine it runs on:
+
+| The machine                                               | What is checked                                                                                                                                               |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sudo` needs no password (CI runners, most dev boxes)     | The script really runs as root, through the Client's helper, and nothing owned by root is left in the Client's folders.                                       |
+| The Client's helper is installed for the sandboxed Client | The same, with real administrator rights. On Windows that is the scheduled task the Client describes; pass `--work <dir>` so its paths stay the same per run. |
+| `--elevation direct`                                      | The helper is started as the account running the check, so everything but the rights: the launch, the output, the exit code, the refusals.                    |
+| Anything else                                             | The Client says it cannot, the script is refused with the reason, and it is never run without the rights.                                                     |
+
+Every case also checks that the setting can be switched from the Script Manager,
+that an ordinary script is never started by the helper, and that nothing runs as
+administrator over an unencrypted connection. `--elevation direct` works for a
+Client run from source only: a packaged Client ignores it.
 
 ## How a run is sandboxed
 

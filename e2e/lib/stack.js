@@ -13,6 +13,8 @@ const { spawnSync } = require('node:child_process');
 const U = require('./util');
 const A = require('./apps');
 const DB = require('./db');
+const { SERVER_SINCE } = require('./encryption');
+const { ADMIN_SCRIPT, SCRIPT_ID: ADMIN_SCRIPT_ID } = require('./elevation');
 
 const CLIENT_SLUG = 'e2e-host';
 
@@ -31,7 +33,7 @@ const SCRIPTS = {
   },
 };
 
-function addScript(serverData, id, { name, sh, bat }) {
+function addScript(serverData, id, { name, sh, bat, elevated = false }) {
   const dir = path.join(serverData, 'Scripts', id);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'run.sh'), sh, { mode: 0o755 });
@@ -47,6 +49,8 @@ function addScript(serverData, id, { name, sh, bat }) {
     Enabled: true,
     Platforms: { Windows: 'run.bat', macOS: 'run.sh', Linux: 'run.sh' },
     Arguments: { Windows: '', macOS: '', Linux: '' },
+    // "Run as Administrator" (Server 3.38+): written only when it is on.
+    ...(elevated ? { Elevated: true } : {}),
   };
   fs.writeFileSync(path.join(dir, 'Script.json'), JSON.stringify(manifest, null, 2));
 }
@@ -103,8 +107,10 @@ function osName() {
  * @param {string} [o.clientExe]  a packaged Client's executable to run instead of
  *   `electron <client dir>` (the dir is still needed: version, hardware UUID)
  * @param {string} o.work    work dir for this run
- * @param {boolean} [o.scripts]  add Console_Check / Fail_Check
+ * @param {boolean} [o.scripts]  add Console_Check / Fail_Check (and Admin_Check,
+ *   set to run as administrator, on a server that has the setting)
  * @param {number} [o.devtools]  open a DevTools port on the server renderer
+ * @param {object} [o.clientEnv]  extra environment for the client only
  */
 async function startStack({
   server: serverSrc,
@@ -113,6 +119,7 @@ async function startStack({
   clientExe = '',
   scripts = true,
   devtools = 0,
+  clientEnv = null,
 }) {
   const launches = [];
   const stack = { work, launches, clientSlug: CLIENT_SLUG };
@@ -192,7 +199,12 @@ async function startStack({
       path.join(sData, 'state.json'),
       JSON.stringify({ CurrentFilePath: showFile }, null, 2)
     );
-    if (scripts) for (const [id, s] of Object.entries(SCRIPTS)) addScript(sData, id, s);
+    if (scripts) {
+      for (const [id, s] of Object.entries(SCRIPTS)) addScript(sData, id, s);
+      // Only where the setting exists: an older server is not handed a
+      // manifest key it has never heard of.
+      if (U.atLeast(server.version, SERVER_SINCE)) addScript(sData, ADMIN_SCRIPT_ID, ADMIN_SCRIPT);
+    }
 
     // 3. The server for real.
     const main = launchServer(
@@ -230,6 +242,7 @@ async function startStack({
         exe: clientExe || undefined,
         sandbox: cBox,
         logFile: path.join(cBox.dir, 'client.log'),
+        ...(clientEnv ? { env: A.sandboxEnv(cBox, clientEnv) } : {}),
       })
     );
     return stack;
