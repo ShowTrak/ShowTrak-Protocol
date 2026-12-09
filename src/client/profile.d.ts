@@ -112,9 +112,48 @@ export interface VariablesState extends VariablePayload {
 }
 
 /**
+ * ServerTrust.json: what the client needs to encrypt its connection to the
+ * server it is adopted to (Client 3.32.0+, Server 3.38.0+). Kept out of
+ * Profile.json so the key never travels with the profile to the config window.
+ * A missing or unreadable file reads as "no trust": the client connects over
+ * plain HTTP and pins again when the server next offers its certificate. A
+ * factory reset deletes the file.
+ */
+export interface ServerTrustState {
+  /** The server's pinned certificate, PEM encoded. */
+  Certificate: string;
+  /**
+   * This client's own secret, which it presents on every encrypted connection
+   * so the server can tell it from another machine claiming its UUID. 64 hex
+   * characters, generated when the certificate is first pinned.
+   */
+  ClientKey: string;
+  /** The server's identity token when the certificate was pinned, if known. */
+  ServerIdentity: string | null;
+  /** The server requires encryption: never fall back to plain HTTP. */
+  Required: boolean;
+  /**
+   * The server switched client encryption off (told over an encrypted
+   * connection). Connect over plain HTTP until it offers the certificate again.
+   */
+  Suspended: boolean;
+  /** When the certificate was pinned, ms since epoch. */
+  PinnedAt: number;
+}
+
+/**
  * UpdateChannel.json: the update channel chosen in the config window. Anything
  * but a known channel reads as 'stable'; a factory reset deletes the file.
  */
 export interface UpdateChannelState {
   Channel: UpdateChannel;
+}
+
+/**
+ * Terminal.json: whether ShowTrak Server may open a Live Terminal on this
+ * machine (Client 3.32.0+), chosen in the config window. Allowed unless the
+ * file says otherwise; a factory reset deletes the file.
+ */
+export interface TerminalPreferenceState {
+  Allowed: boolean;
 }

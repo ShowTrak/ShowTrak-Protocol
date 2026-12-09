@@ -13,6 +13,8 @@ const path = require('node:path');
 const U = require('./lib/util');
 const { startStack, waitClientOnline, logProblems, CLIENT_SLUG } = require('./lib/stack');
 const { rendererEval } = require('./lib/cdp');
+const { checkEncryption } = require('./lib/encryption');
+const { checkTerminal } = require('./lib/terminal');
 
 const opts = U.parseArgs(process.argv.slice(2), {
   server: null,
@@ -20,9 +22,13 @@ const opts = U.parseArgs(process.argv.slice(2), {
   label: 'interop',
   secs: 30,
   out: null,
+  // A packaged Client's executable to run instead of `electron <client dir>`.
+  clientExe: '',
 });
 if (!opts.server || !opts.client) {
-  console.error('usage: node interop.js --server <dir> --client <dir> [--label name] [--secs 30]');
+  console.error(
+    'usage: node interop.js --server <dir> --client <dir> [--client-exe <packaged app>] [--label name] [--secs 30]'
+  );
   process.exit(2);
 }
 
@@ -40,7 +46,13 @@ async function main() {
   const work = U.workDir(`interop-${opts.label}`);
   const checks = new U.Checks(opts.label);
   const devtools = await U.freePort();
-  const stack = await startStack({ server: opts.server, client: opts.client, work, devtools });
+  const stack = await startStack({
+    server: opts.server,
+    client: opts.client,
+    clientExe: opts.clientExe ? path.resolve(String(opts.clientExe)) : '',
+    work,
+    devtools,
+  });
   const result = {
     label: opts.label,
     server: stack.server.version,
@@ -116,27 +128,27 @@ async function main() {
 
     // --- Scripts: deploy, run, fail, console output ------------------------------
     const executionsOnSdk = U.atLeast(stack.server.version, '3.34.0');
+    const runAndSettle = async (scriptSlug) => {
+      const ack = await command('script.client', { slug: CLIENT_SLUG, scriptSlug });
+      if (!ack.ok) return { ack };
+      const started = Date.now();
+      const exec = await U.poll(
+        () =>
+          (seen.executions || []).find(
+            (e) =>
+              e.Script &&
+              e.Script.ID === scriptSlug &&
+              e.Status !== 'Pending' &&
+              e.Timer.Start >= started - 2000
+          ),
+        30000,
+        200
+      );
+      return { ack, exec };
+    };
     if (!executionsOnSdk) {
       checks.skip('script runs', `server ${stack.server.version} does not push executions to /sdk`);
     } else {
-      const runAndSettle = async (scriptSlug) => {
-        const ack = await command('script.client', { slug: CLIENT_SLUG, scriptSlug });
-        if (!ack.ok) return { ack };
-        const started = Date.now();
-        const exec = await U.poll(
-          () =>
-            (seen.executions || []).find(
-              (e) =>
-                e.Script &&
-                e.Script.ID === scriptSlug &&
-                e.Status !== 'Pending' &&
-                e.Timer.Start >= started - 2000
-            ),
-          30000,
-          200
-        );
-        return { ack, exec };
-      };
       // The first run can race the client downloading the scripts.
       let ok = null;
       for (let i = 0; i < 8; i++) {
@@ -198,6 +210,18 @@ async function main() {
         }
       }
     }
+
+    // --- Client encryption (Server 3.38+, Client 3.32+) ----------------------------
+    await checkEncryption({
+      stack,
+      checks,
+      devtools,
+      result,
+      runScript: executionsOnSdk ? async () => (await runAndSettle('Console_Check')).exec : null,
+    });
+
+    // --- Live Terminal (Server 3.38+, Client 3.32+) ---------------------------------
+    await checkTerminal({ stack, checks, devtools, result });
 
     // --- Nothing went wrong along the way ----------------------------------------
     const died = stack.launches

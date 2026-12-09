@@ -120,7 +120,9 @@ function platformFlags() {
 }
 
 // Launch `electron <appDir>` in its own process group, logging stdout/stderr.
-function launchApp({ appDir, sandbox, args = [], logFile, env }) {
+// With `exe`, launch that packaged app instead (it carries its own code; the
+// sandbox, flags and arguments are the same).
+function launchApp({ appDir, exe, sandbox, args = [], logFile, env }) {
   if (IS_LINUX && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
     throw new Error(
       'No display. On Linux run under xvfb-run (e.g. xvfb-run -a node interop.js ...).'
@@ -128,8 +130,8 @@ function launchApp({ appDir, sandbox, args = [], logFile, env }) {
   }
   const out = fs.openSync(logFile, 'a');
   const proc = spawn(
-    electronFor(appDir),
-    [appDir, `--user-data-dir=${sandbox.userData}`, ...platformFlags(), ...args],
+    exe || electronFor(appDir),
+    [...(exe ? [] : [appDir]), `--user-data-dir=${sandbox.userData}`, ...platformFlags(), ...args],
     { env: env || sandboxEnv(sandbox), stdio: ['ignore', out, out], detached: !IS_WIN }
   );
   fs.closeSync(out);

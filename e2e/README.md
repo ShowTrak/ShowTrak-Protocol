@@ -47,6 +47,12 @@ that already holds that commit is reused.
 # One pair
 node interop.js --server ../../ShowTrakServer --client /tmp/st/client-latest
 
+# One pair, with the Client run as a packaged app (after `npm run package` in
+# the Client; --client is still the dir it was packaged from). This is what
+# catches a native module that works from source and not from the archive.
+node interop.js --server ../../ShowTrakServer --client ../../ShowTrakClient \
+  --client-exe "../../ShowTrakClient/out/ShowTrak Client-darwin-arm64/ShowTrak Client.app/Contents/MacOS/showtrak-client"
+
 # The matrix
 node matrix.js --server ../../ShowTrakServer --client ../../ShowTrakClient \
   --old-server /tmp/st/server-latest --old-client /tmp/st/client-latest

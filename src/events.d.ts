@@ -19,6 +19,8 @@ import type {
   PowerStatusSnapshot,
   StorageSnapshot,
   TemperaturesSnapshot,
+  AdoptPayload,
+  SecureTransportOffer,
 } from './telemetry';
 import type { AdoptionHeartbeatPayload, UnadoptPayload, IdentifyPayload } from './adoption';
 import type { IntegratedAction, IntegratedState } from './integrated';
@@ -30,6 +32,13 @@ import type {
 } from './execution';
 import type { VariableEnvironment, VariablePayload } from './variables';
 import type { ScriptCatalogWireEntry, ScriptExecutionResult } from './scripts';
+import type {
+  TerminalAvailability,
+  TerminalExitInfo,
+  TerminalOpenRequest,
+  TerminalOpenResult,
+  TerminalSessionID,
+} from './terminal';
 
 /** Events emitted by the client and handled by the server. */
 export interface ClientToServerEvents {
@@ -127,11 +136,40 @@ export interface ClientToServerEvents {
     chunks: ScriptOutputChunk[],
     truncated?: boolean
   ) => void;
+  /**
+   * Sent on a plain connection just before the client closes it to reconnect
+   * over TLS, so the server does not report the moment in between as the
+   * client going offline. Also sent before going back to plain HTTP when the
+   * server switches encryption off. Only sent to a server that offered
+   * `Secure`; the server acknowledges it so the client knows it arrived.
+   */
+  SecureHandoff: (callback?: () => void) => void;
+  /**
+   * Whether this client can open a Live Terminal, and with which shells. Only
+   * sent to a server that advertises `Terminal`: on connect, and again whenever
+   * the answer changes. A client that predates the feature never sends it.
+   */
+  TerminalAvailability: (availability: TerminalAvailability) => void;
+  /**
+   * Output of a terminal session, batched over a few milliseconds. The client
+   * stops reading from the shell when too much is unacknowledged (see
+   * `TerminalAck`), so a runaway command cannot crowd out telemetry.
+   */
+  TerminalOutput: (sessionId: TerminalSessionID, data: string) => void;
+  /** A terminal session is over. Sent exactly once per opened session. */
+  TerminalExit: (sessionId: TerminalSessionID, info: TerminalExitInfo) => void;
 }
 
 /** Events emitted by the server and handled by the client. */
 export interface ServerToClientEvents {
-  Adopt: () => void;
+  /** Older servers send no payload; older clients ignore it. */
+  Adopt: (info?: AdoptPayload) => void;
+  /**
+   * The server's client-encryption setting changed. Carries what the
+   * `GetServerCapabilities` reply would now say for this connection (null when
+   * nothing is offered).
+   */
+  SecurePolicy: (offer: SecureTransportOffer | null) => void;
   Unadopt: (info: UnadoptPayload) => void;
   UpdateSoftware: (requestId: ExecutionRequestID) => void;
   UpdateSoftwareFromLAN: (
@@ -171,4 +209,24 @@ export interface ServerToClientEvents {
    * server times the request out and says so.
    */
   SetAudioLevel: (request: AudioLevelRequest, callback: (result: AudioLevelResult) => void) => void;
+  /**
+   * Start a shell. Only sent to a client that reported `TerminalAvailability`
+   * with `Available: true`. The client acknowledges with the shell it started,
+   * or why it could not.
+   */
+  TerminalOpen: (
+    request: TerminalOpenRequest,
+    callback: (result: TerminalOpenResult) => void
+  ) => void;
+  /** Keystrokes (or pasted text) for a session. */
+  TerminalInput: (sessionId: TerminalSessionID, data: string) => void;
+  TerminalResize: (sessionId: TerminalSessionID, cols: number, rows: number) => void;
+  /**
+   * The operator's terminal has drawn `chars` more characters of this
+   * session's output. The client reads from the shell again once enough has
+   * been acknowledged.
+   */
+  TerminalAck: (sessionId: TerminalSessionID, chars: number) => void;
+  /** End a session. The client kills the shell and answers with `TerminalExit`. */
+  TerminalClose: (sessionId: TerminalSessionID) => void;
 }

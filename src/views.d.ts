@@ -25,6 +25,7 @@ import type {
   ThermalState,
 } from './telemetry';
 import type { Vitals } from './vitals';
+import type { ClientTerminalView } from './terminal';
 import type { IntegratedAction } from './integrated';
 import type { Setting, SettingGroup, UpdateChannel } from './app';
 import type { ScriptConfirmationLevel, ScriptConsoleFilter } from './scripts';
@@ -595,6 +596,9 @@ export interface ClientVitalsHistory {
   Ram: FreeKioskMetricSample[];
 }
 
+/** Why the server is refusing a client's connection (see ClientView.EncryptionBlock). */
+export type ClientEncryptionBlock = 'required' | 'key';
+
 /** Renderer-facing serialized client (superset across desktop + web surfaces). */
 export interface ClientView {
   Type?: string;
@@ -627,6 +631,24 @@ export interface ClientView {
   ResourceAlarms?: ClientResourceAlarm[];
   Online?: boolean;
   LastSeen?: number;
+  /**
+   * Whether the client's current connection is encrypted (TLS). Null while it
+   * is offline, and absent on servers before 3.38.0.
+   */
+  Encrypted?: boolean | null;
+  /**
+   * Set while the server is refusing this client's connection: 'required' when
+   * encryption is required and the client connected without it (an older
+   * client, or one that has not switched yet), 'key' when the key it presented
+   * is not the one this server has for it.
+   */
+  EncryptionBlock?: ClientEncryptionBlock | null;
+  /**
+   * Whether a Live Terminal can be opened on this client, and why not when it
+   * cannot. Absent on servers before 3.38.0 and for things that are not
+   * ShowTrak Clients.
+   */
+  Terminal?: ClientTerminalView | null;
   Vitals?: Vitals | null;
   /**
    * When the client's operating system last booted (ms since epoch), derived

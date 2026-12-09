@@ -61,14 +61,27 @@ export interface ServerRecoveryStatus {
   Metrics?: ServerRecoveryMetrics;
 }
 
+/**
+ * The connection to the adopted server, as the config window shows it: whether
+ * there is one, and whether it is encrypted (Client 3.32.0+).
+ */
+export interface ServerLinkStatus {
+  Connected: boolean;
+  /** Meaningful only while connected. */
+  Encrypted: boolean;
+}
+
 /** Everything the config window needs to paint its first frame (`Loaded`). */
 export interface LoadedSnapshot {
   Profile: ClientProfile;
+  ServerLinkStatus: ServerLinkStatus;
   ProcessMonitorStatus: ProcessMonitorStatus;
   ServerRecoveryStatus: ServerRecoveryStatus;
   /** Null until the updater has reported anything. */
   AppUpdateStatus: AppUpdateStatus | null;
   UpdateChannel: UpdateChannel;
+  /** Whether the server may open a Live Terminal on this machine. */
+  TerminalAllowed: boolean;
 }
 
 // ---- Channels ---------------------------------------------------------------
@@ -92,6 +105,11 @@ export interface InvokeMap {
   'AppUpdate:Install': { Args: []; Result: IpcResult<true> };
   /** Applies from the next update check. Answers the channel now in force. */
   'AppUpdate:SetChannel': { Args: [Channel: UpdateChannel]; Result: IpcResult<UpdateChannel> };
+  /**
+   * Allow or refuse Live Terminal sessions from the server. Refusing ends any
+   * session that is open. Answers the value now in force.
+   */
+  'Terminal:SetAllowed': { Args: [Allowed: boolean]; Result: IpcResult<boolean> };
 }
 
 /** The config window's invoke allowlist (INVOKE_CHANNELS in src/preload.ts). */
@@ -113,6 +131,7 @@ export interface PushMap {
   'AppUpdate:Status': [Status: AppUpdateStatus];
   ProcessMonitorStatus: [Status: ProcessMonitorStatus];
   ServerRecoveryStatus: [Status: ServerRecoveryStatus];
+  ServerLinkStatus: [Status: ServerLinkStatus];
 }
 
 /** The config window's subscribe allowlist (SUBSCRIBE_CHANNELS in src/preload.ts). */
@@ -133,9 +152,12 @@ export interface ClientPreloadAPI {
   /** Choose the update channel; applies from the next check. */
   SetUpdateChannel(Channel: UpdateChannel): Promise<IpcResult<UpdateChannel>>;
   InstallAppUpdate(): Promise<IpcResult<true>>;
+  /** Allow or refuse Live Terminal sessions from the server. */
+  SetTerminalAllowed(Allowed: boolean): Promise<IpcResult<boolean>>;
   OnAppUpdateStatus(callback: (status: AppUpdateStatus) => void): Unsubscribe;
   OnProcessMonitorStatus(callback: (status: ProcessMonitorStatus) => void): Unsubscribe;
   OnServerRecoveryStatus(callback: (status: ServerRecoveryStatus) => void): Unsubscribe;
+  OnServerLinkStatus(callback: (status: ServerLinkStatus) => void): Unsubscribe;
   SetProfile(callback: (profile: ClientProfile) => void): Unsubscribe;
 }
 
@@ -155,9 +177,11 @@ export interface ClientPreloadChannels {
   CheckForAppUpdates: 'AppUpdate:Check';
   SetUpdateChannel: 'AppUpdate:SetChannel';
   InstallAppUpdate: 'AppUpdate:Install';
+  SetTerminalAllowed: 'Terminal:SetAllowed';
   OnAppUpdateStatus: 'AppUpdate:Status';
   OnProcessMonitorStatus: 'ProcessMonitorStatus';
   OnServerRecoveryStatus: 'ServerRecoveryStatus';
+  OnServerLinkStatus: 'ServerLinkStatus';
   SetProfile: 'SetProfile';
 }
 

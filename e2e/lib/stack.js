@@ -100,6 +100,8 @@ function osName() {
  * @param {object} o
  * @param {string} o.server  built ShowTrakServer dir (dist/ + node_modules)
  * @param {string} o.client  built ShowTrakClient dir
+ * @param {string} [o.clientExe]  a packaged Client's executable to run instead of
+ *   `electron <client dir>` (the dir is still needed: version, hardware UUID)
  * @param {string} o.work    work dir for this run
  * @param {boolean} [o.scripts]  add Console_Check / Fail_Check
  * @param {number} [o.devtools]  open a DevTools port on the server renderer
@@ -108,6 +110,7 @@ async function startStack({
   server: serverSrc,
   client: clientSrc,
   work,
+  clientExe = '',
   scripts = true,
   devtools = 0,
 }) {
@@ -125,6 +128,7 @@ async function startStack({
     U.log(
       `server ${server.version} (${server.src}) on ${port}; client ${client.version} (${client.src})`
     );
+    if (clientExe) U.log(`client runs packaged: ${clientExe}`);
 
     const sBox = A.makeSandbox(path.join(work, 'server'));
     const sData = A.serverDataDir(sBox);
@@ -221,7 +225,12 @@ async function startStack({
     fs.writeFileSync(profile, JSON.stringify(seeded));
     stack.clientStartedAt = Date.now();
     launches.push(
-      A.launchApp({ appDir: client.dir, sandbox: cBox, logFile: path.join(cBox.dir, 'client.log') })
+      A.launchApp({
+        appDir: client.dir,
+        exe: clientExe || undefined,
+        sandbox: cBox,
+        logFile: path.join(cBox.dir, 'client.log'),
+      })
     );
     return stack;
   } catch (err) {

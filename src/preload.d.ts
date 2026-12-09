@@ -25,6 +25,12 @@ import type { ExecutionOutputView } from './execution';
 import type { ScriptCatalogEntry, ScriptWhitelistScope } from './scripts';
 import type { PendingAdoptionView } from './sdk';
 import type { AudioLevelRequest, USBDevice } from './telemetry';
+import type {
+  TerminalExitPush,
+  TerminalOutputPush,
+  TerminalSessionID,
+  TerminalSessionView,
+} from './terminal';
 import type { ClientVariableView, VariableView } from './variables';
 import type {
   AlertActionType,
@@ -344,6 +350,12 @@ export interface ShowTrakAPI {
   RemoveClientMacAddress(UUID: string, MacAddress: string): Promise<ResultTuple<boolean>>;
   IdentifyClient(UUID: string): Promise<unknown>;
   StopIdentifyingClient(UUID: string): Promise<unknown>;
+  /**
+   * Forget the key a client proves itself with on encrypted connections, so the
+   * next one it presents is taken on trust. For a client that was reset or
+   * reinstalled while the server requires encryption.
+   */
+  ResetClientEncryptionKey(UUID: string): Promise<ResultTuple<boolean>>;
   UnadoptClient(UUID: string): Promise<unknown>;
   ReplaceClient(CurrentUUID: string, ReplacementUUID: string): Promise<ResultTuple<unknown>>;
   CreateUnassignedClients(Payload: { Name: string; Count: number }): Promise<ResultTuple<number>>;
@@ -642,6 +654,27 @@ export interface ShowTrakAPI {
   OpenLogConsole(Level: string): Promise<LogConsoleSnapshot | null>;
   CloseLogConsole(): Promise<unknown>;
   OnLogConsoleEntries(callback: (entries: LogConsoleEntry[]) => void): Unsubscribe;
+
+  // ---- Live Terminal -------------------------------------------------------
+  // An interactive shell on a client (Server 3.38.0+, Client 3.32.0+). Desktop
+  // only: the Web UI and ShowTrak Remote are refused. One session per client;
+  // opening another ends the first. Output and the exit arrive only in the
+  // window that opened the session.
+  OpenTerminal(
+    UUID: string,
+    Options: { Shell?: string | null; Cols: number; Rows: number }
+  ): Promise<ResultTuple<TerminalSessionView>>;
+  /** Keystrokes (or a paste) for the shell. */
+  WriteTerminal(SessionID: TerminalSessionID, Data: string): Promise<unknown>;
+  ResizeTerminal(SessionID: TerminalSessionID, Cols: number, Rows: number): Promise<unknown>;
+  /**
+   * Report how much output has been drawn, so the client can hold a shell that
+   * prints faster than the screen keeps up with.
+   */
+  AckTerminal(SessionID: TerminalSessionID, Chars: number): Promise<unknown>;
+  CloseTerminal(SessionID: TerminalSessionID): Promise<unknown>;
+  OnTerminalOutput(callback: (output: TerminalOutputPush) => void): Unsubscribe;
+  OnTerminalExit(callback: (exit: TerminalExitPush) => void): Unsubscribe;
 
   // ---- Live levels ----------------------------------------------------------
   // Audio meters for the checks on one monitor that have live levels turned on,

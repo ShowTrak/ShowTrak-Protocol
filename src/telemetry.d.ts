@@ -520,4 +520,45 @@ export interface ServerCapabilities {
    * console). Absent on older servers, which the client must not send it to.
    */
   ExecutionOutput?: boolean;
+  /**
+   * The encrypted transport this server offers (Server 3.38.0+). Absent on
+   * older servers and on a plain connection to a server with client encryption
+   * switched off; the client then stays on the connection it has.
+   */
+  Secure?: SecureTransportOffer | null;
+  /**
+   * Whether the server understands the Live Terminal events (Server 3.38.0+).
+   * A client reports `TerminalAvailability` only to a server that says so.
+   */
+  Terminal?: boolean;
+}
+
+/**
+ * How a client may encrypt its connection to this server.
+ *
+ * The server answers TLS on the same port as plain HTTP, with a self-signed
+ * certificate it generated for itself. A client pins that exact certificate
+ * (the first time it is offered, or at adoption) and from then on connects over
+ * TLS and accepts nothing else. Sent in the `GetServerCapabilities` reply, with
+ * `Adopt`, and as `SecurePolicy` when the operator changes the setting.
+ */
+export interface SecureTransportOffer {
+  /** The server's certificate, PEM encoded. */
+  Certificate: string;
+  /**
+   * The server refuses adopted clients that do not encrypt. A client that has
+   * seen this over a verified connection never falls back to plain HTTP.
+   */
+  Required: boolean;
+  /**
+   * Client encryption is switched off on the server. Only ever sent over an
+   * encrypted connection, to tell a client that pinned earlier to go back to
+   * plain HTTP; a plain connection is simply offered nothing.
+   */
+  Disabled?: boolean;
+}
+
+/** Payload of the `Adopt` event (Server 3.38.0+; older servers send none). */
+export interface AdoptPayload {
+  Secure?: SecureTransportOffer | null;
 }
