@@ -14,6 +14,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { execFile } = require('node:child_process');
 const U = require('./util');
 const { rendererEval, openSession } = require('./cdp');
 const { SERVER_SINCE, CLIENT_SINCE } = require('./encryption');
@@ -29,6 +30,14 @@ function alive(pid) {
   } catch (err) {
     return err.code === 'EPERM';
   }
+}
+
+// Whether sudo lets this account in without asking for a password. Asked with
+// -n, which never prompts and never counts as a failed attempt.
+function sudoNeedsNoPassword() {
+  return new Promise((resolve) => {
+    execFile('sudo', ['-n', 'true'], { timeout: 10000 }, (err) => resolve(!err));
+  });
 }
 
 /**
@@ -348,6 +357,53 @@ async function checkTerminal({ stack, checks, devtools, result }) {
   );
   await untilView((v) => !v.Active, 5000);
 
+  // --- Administrator rights ----------------------------------------------------------
+  // Offered where the machine has sudo, and only ever opened by name. What sudo
+  // does next is the machine's business: it lets this account straight in, or
+  // asks for its password first. Nothing is typed at a password prompt.
+  const root = offered ? offered.Shells.find((shell) => shell.ID === 'administrator') : null;
+  const passwordless = !WINDOWS && !!root && (await sudoNeedsNoPassword());
+  if (!root || WINDOWS) {
+    checks.skip('administrator terminal', root ? 'not driven on Windows' : 'none offered here');
+  } else {
+    checks.add('the administrator shell is offered marked as one', root.Elevated === true, root);
+    checks.add(
+      'no ordinary shell is marked as an administrator one',
+      offered.Shells.every((shell) => shell.ID === 'administrator' || shell.Elevated !== true),
+      offered.Shells
+    );
+    reply = await open(root.ID);
+    const up = Array.isArray(reply) && !reply[0] && reply[1];
+    checks.add(
+      'an administrator terminal opens, and says it is one',
+      !!up && up.Shell.ID === 'administrator' && up.Shell.Elevated === true,
+      reply
+    );
+    if (up && passwordless) {
+      await U.sleep(1500);
+      await type('echo "UID-$(id -u)-END"\r');
+      const isRoot = await untilOutput(/UID-0-END/, 15000);
+      checks.add(
+        'the administrator terminal is a root shell',
+        !!isRoot,
+        (await output()).slice(-300)
+      );
+    } else if (up) {
+      const asked = await untilOutput(/\S/, 10000);
+      checks.add(
+        'the administrator terminal waits for the password',
+        !!asked && !(await exit()),
+        (await output()).slice(-200)
+      );
+    }
+    if (up) {
+      await evaluate(`window.API.CloseTerminal(window.__stTerm.session)`);
+      await untilExit(10000);
+    }
+    await untilView((v) => !v.Active, 5000);
+    result.terminal.administrator = passwordless ? 'root shell' : 'password prompt';
+  }
+
   // --- The Terminal tab ------------------------------------------------------------------
   const tabs = await evaluate(
     `(async () => {
@@ -443,6 +499,87 @@ async function checkTerminal({ stack, checks, devtools, result }) {
   await checkKeys({ checks, devtools, shell: result.terminal.shell }).catch((err) =>
     checks.add('the keyboard checks ran', false, String(err && err.message))
   );
+  // --- Administrator rights, from the tab ---------------------------------------------
+  // Picked by name and connected to, the pane says what it is. Opening the tab
+  // afresh is not asking for one: that only ever starts the default shell.
+  if (root && !WINDOWS) {
+    const pane = () =>
+      evaluate(
+        `(() => ({
+          status: document.querySelector('#CLIENT_INFO_TERMINAL_STATUS').textContent,
+          badge: !document.querySelector('#CLIENT_INFO_TERMINAL_ELEVATED').classList.contains('d-none'),
+          outlined: document.querySelector('#CLIENT_INFO_TERMINAL_SCREEN').classList.contains('is-elevated'),
+          picked: document.querySelector('#CLIENT_INFO_TERMINAL_SHELL').value,
+        }))()`
+      );
+    const before = await pane();
+    checks.add(
+      'an ordinary session is not shown as an administrator one',
+      !!before && before.badge === false && before.outlined === false,
+      before
+    );
+    await evaluate(`document.querySelector('#CLIENT_INFO_TERMINAL_TOGGLE').click()`);
+    await U.poll(async () => (/^Connected/.test(await status()) ? null : true), 10000, 300);
+    await evaluate(
+      `(() => {
+        const picker = document.querySelector('#CLIENT_INFO_TERMINAL_SHELL');
+        picker.value = 'administrator';
+        picker.dispatchEvent(new Event('change', { bubbles: true }));
+        document.querySelector('#CLIENT_INFO_TERMINAL_TOGGLE').click();
+      })()`
+    );
+    const elevated = await U.poll(
+      async () => {
+        const now = await pane();
+        return now && /^Connected - Administrator/.test(now.status) ? now : null;
+      },
+      20000,
+      300
+    );
+    checks.add(
+      'picking the administrator shell and connecting opens one, and the pane says so',
+      !!elevated && elevated.badge === true && elevated.outlined === true,
+      elevated || (await pane())
+    );
+    // Close the viewer and come back to the tab: an ordinary shell again.
+    await evaluate(
+      `bootstrap.Modal.getOrCreateInstance(document.querySelector('#SHOWTRAK_CLIENT_INFO')).hide()`
+    );
+    await untilView((v) => !v.Active, 10000);
+    await U.sleep(800);
+    await evaluate(
+      `(async () => {
+        document
+          .querySelector('.SHOWTRAK_PC[data-uuid=${uuid}]')
+          .dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        for (let i = 0; i < 50 && !document.querySelector('#CLIENT_INFO_NAV .settings-nav-item'); i++) {
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        await new Promise((r) => setTimeout(r, 500));
+        document.querySelector('#CLIENT_INFO_NAV [data-client-info-tab-target="terminal"]').click();
+      })()`,
+      20000
+    );
+    const again = await U.poll(
+      async () => {
+        const now = await pane();
+        return now && /^Connected/.test(now.status) ? now : null;
+      },
+      20000,
+      300
+    );
+    checks.add(
+      'opening the tab again starts an ordinary shell, not the administrator one',
+      !!again &&
+        !/Administrator/.test(again.status) &&
+        again.badge === false &&
+        again.outlined === false &&
+        again.picked !== 'administrator',
+      again || (await pane())
+    );
+    await U.sleep(1000);
+  }
+
   // Escape belongs to the shell: it must not close the viewer.
   await evaluate(
     `document.querySelector('#CLIENT_INFO_TERMINAL_SCREEN textarea').dispatchEvent(

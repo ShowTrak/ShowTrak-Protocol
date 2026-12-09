@@ -24,6 +24,13 @@ export interface TerminalShell {
   ID: string;
   /** What to call it in a picker, e.g. `PowerShell`. */
   Label: string;
+  /**
+   * True when what this starts has, or asks for, administrator rights: a root
+   * shell through `sudo`, or any shell of a client that is itself running as
+   * root or elevated. Left out otherwise. The server never opens one of these
+   * unless the operator chose it, and records that it did.
+   */
+  Elevated?: boolean;
 }
 
 /**
