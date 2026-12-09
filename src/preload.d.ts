@@ -402,12 +402,20 @@ export interface ShowTrakAPI {
 
   // ---- Server identity (desktop only) -----------------------------------
   GetServerIdentityState(): Promise<ServerIdentityState>;
-  /** Asks where to save, then writes the identity encrypted with the passphrase. */
-  ExportServerIdentity(Passphrase: string): Promise<ResultTuple<ServerIdentityExportResult>>;
+  /** Asks where to save, then writes the identity file. */
+  ExportServerIdentity(): Promise<ResultTuple<ServerIdentityExportResult>>;
   /** Asks for an identity file and reports what it says about itself. */
   PickServerIdentityImport(): Promise<ResultTuple<ServerIdentityFileInfo>>;
-  /** Opens the picked file; its identity takes effect at the next start. */
-  ImportServerIdentity(Passphrase: string): Promise<ResultTuple<ServerIdentityImportResult>>;
+  /**
+   * The identity file the operating system asked the app to open
+   * (double-clicked, or Open With), chosen as PickServerIdentityImport would.
+   * [null, null] when none is waiting.
+   */
+  TakeRequestedServerIdentityImport(): Promise<ResultTuple<ServerIdentityFileInfo>>;
+  /** An identity file was opened from the operating system: call TakeRequestedServerIdentityImport. */
+  OnServerIdentityImportRequested(callback: () => void): Unsubscribe;
+  /** Imports the chosen file; its identity takes effect at the next start. */
+  ImportServerIdentity(): Promise<ResultTuple<ServerIdentityImportResult>>;
   /** Drops an import that is still waiting for a restart. */
   CancelServerIdentityImport(): Promise<ResultTuple<boolean>>;
   /** Closes the app and starts it again. */

@@ -180,8 +180,8 @@ export type ShowFileOpenOutcome =
 /**
  * A server's identity is what its clients know it by: the token they lock on
  * to, the certificate they pinned and its key. It lives with the installation,
- * not in the show file, and is moved to a replacement machine in a
- * passphrase-protected file (ShowTrak Server, File menu).
+ * not in the show file, and is moved to a replacement machine in an identity
+ * file (ShowTrak Server, save menu).
  */
 export interface ServerIdentityState {
   /** SHA-256 of the certificate in use, colon-separated hex. */
@@ -190,7 +190,7 @@ export interface ServerIdentityState {
   PendingImportFingerprint: string | null;
 }
 
-/** What an identity file says about itself, readable without its passphrase. */
+/** What an identity file says about itself. */
 export interface ServerIdentityFileInfo {
   FileName: string;
   ExportedAt: number;
