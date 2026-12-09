@@ -208,7 +208,7 @@ async function checkTerminal({ stack, checks, devtools, result }) {
       500
     );
   // A session driven straight through the window's API, collecting what comes back.
-  const open = () =>
+  const open = (shell = null) =>
     evaluate(
       `(async () => {
         if (!window.__stTerm) {
@@ -225,7 +225,9 @@ async function checkTerminal({ stack, checks, devtools, result }) {
         window.__stTerm.out = '';
         window.__stTerm.exit = null;
         window.__stTerm.session = null;
-        const reply = await window.API.OpenTerminal(${uuid}, { Cols: 100, Rows: 30 });
+        const reply = await window.API.OpenTerminal(${uuid}, {
+          Shell: ${JSON.stringify(shell)}, Cols: 100, Rows: 30,
+        });
         if (reply && reply[1]) window.__stTerm.session = reply[1].SessionID;
         return reply;
       })()`,
@@ -320,6 +322,31 @@ async function checkTerminal({ stack, checks, devtools, result }) {
     !!(ended && ended.ExitCode === 3 && !ended.Reason),
     ended || reply
   );
+
+  // --- Every shell on offer ------------------------------------------------------------
+  // Each is a different program started a different way; one that does not
+  // start, or stops at once, should not be in the list.
+  const started = [];
+  for (const shell of offered ? offered.Shells : []) {
+    reply = await open(shell.ID);
+    const up = Array.isArray(reply) && !reply[0] && reply[1] && reply[1].Shell.ID === shell.ID;
+    // A prompt (or anything at all) and no exit: it is running and waiting.
+    const spoke = up ? await untilOutput(/\S/, 10000) : null;
+    await U.sleep(500);
+    const stopped = await exit();
+    started.push({ shell: shell.ID, up: !!up, spoke: !!spoke, stopped: stopped || null });
+    if (up) {
+      await evaluate(`window.API.CloseTerminal(window.__stTerm.session)`);
+      await untilExit(10000);
+    }
+  }
+  result.terminal.shells = started.map((entry) => entry.shell);
+  checks.add(
+    'every shell the client offers starts and waits for input',
+    started.length > 0 && started.every((entry) => entry.up && entry.spoke && !entry.stopped),
+    started
+  );
+  await untilView((v) => !v.Active, 5000);
 
   // --- The Terminal tab ------------------------------------------------------------------
   const tabs = await evaluate(
