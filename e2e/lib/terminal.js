@@ -11,11 +11,16 @@
 //                              feature or the encryption off ends the session
 //   new Server + older Client  the server refuses to open one, and says why
 //   older Server               nothing to check
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const U = require('./util');
-const { rendererEval } = require('./cdp');
+const { rendererEval, openSession } = require('./cdp');
 const { SERVER_SINCE, CLIENT_SINCE } = require('./encryption');
 
 const WINDOWS = process.platform === 'win32';
+// Shells with no completion of their own: Tab is just a tab to them.
+const NO_COMPLETION = new Set(['sh', 'dash']);
 
 function alive(pid) {
   try {
@@ -23,6 +28,144 @@ function alive(pid) {
     return true;
   } catch (err) {
     return err.code === 'EPERM';
+  }
+}
+
+/**
+ * The keyboard, with the Terminal tab connected: real key presses, because a
+ * shell completes names on Tab and a page moves focus with it. (A key event
+ * made by a script would show neither.)
+ *
+ * The shell is on this machine too, so the files it is asked to complete are
+ * made here.
+ */
+async function checkKeys({ checks, devtools, shell }) {
+  const id = shell && shell.ID ? String(shell.ID) : '';
+  if (NO_COMPLETION.has(id)) {
+    checks.skip('tab completion', `${id} completes nothing`);
+    return;
+  }
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'st-keys-'));
+  const token = `KEYS-${process.pid}-${Date.now() % 100000}`;
+  fs.writeFileSync(path.join(dir, 'only-one-like-it.txt'), `${token}\n`);
+  fs.writeFileSync(path.join(dir, 'same-start-first.txt'), '');
+  fs.writeFileSync(path.join(dir, 'same-start-other.txt'), '');
+
+  const keys = await openSession(devtools);
+  const lines = () =>
+    keys.evaluate(
+      `document.querySelector('#CLIENT_INFO_TERMINAL_SCREEN .xterm-rows').innerText
+        .split('\\n').map((line) => line.trimEnd()).filter(Boolean)`
+    );
+  const last = async () => (await lines()).slice(-1)[0] || '';
+  const until = (test, timeoutMs = 8000) =>
+    U.poll(async () => ((await test()) ? true : null), timeoutMs, 200);
+  const focused = () =>
+    keys.evaluate(
+      `document.activeElement === document.querySelector('#CLIENT_INFO_TERMINAL_SCREEN textarea')`
+    );
+  const show = WINDOWS ? 'type' : 'cat';
+  try {
+    await keys.evaluate(`document.querySelector('#CLIENT_INFO_TERMINAL_SCREEN textarea').focus()`);
+    await keys.type(`cd "${dir}"`);
+    await keys.key('Enter');
+    await U.sleep(600);
+    await keys.type(WINDOWS ? 'cls' : 'clear');
+    await keys.key('Enter');
+    await U.sleep(600);
+
+    // One name it can only be: Tab writes the rest of it.
+    await keys.type(`${show} only-`);
+    await keys.key('Tab');
+    const completed = await until(async () => /only-one-like-it\.txt/.test(await last()));
+    checks.add('Tab completes a file name in the terminal', !!completed, await last());
+    checks.add('Tab leaves the keyboard in the terminal', (await focused()) === true);
+    // The file's contents, so the shell really has the whole name on its line.
+    await keys.key('Enter');
+    const ran = await until(async () => (await lines()).some((line) => line === token));
+    checks.add('the completed command runs', !!ran, (await lines()).slice(-4));
+
+    if (WINDOWS) {
+      // PowerShell and cmd put the first match on the line; Tab again walks on.
+      await keys.type(`${show} same-`);
+      await keys.key('Tab');
+      const first = await until(async () => /same-start-first\.txt/.test(await last()));
+      checks.add('Tab offers the first of several names', !!first, await last());
+    } else {
+      // Two names it could be: Tab writes as far as they agree, and asked
+      // again the shell lists them.
+      await keys.type(`${show} same-`);
+      await keys.key('Tab');
+      const agreed = await until(async () => /same-start-(?!first|other)/.test(await last()));
+      checks.add('Tab completes as far as the names agree', !!agreed, await last());
+      let listed = false;
+      for (let press = 0; press < 3 && !listed; press++) {
+        await keys.key('Tab');
+        listed = !!(await until(async () => {
+          const text = (await lines()).join('\n');
+          return /same-start-first\.txt/.test(text) && /same-start-other\.txt/.test(text);
+        }, 1500));
+      }
+      checks.add('Tab again lists the names to choose from', listed, (await lines()).slice(-4));
+    }
+    await keys.key('c', { ctrl: true });
+    await U.sleep(400);
+
+    if (!WINDOWS) {
+      // A shell answers a key it can do nothing with by ringing the bell (Tab
+      // on a name with several endings). It is shown, never played.
+      await keys.evaluate(
+        `(() => {
+          const pane = document.querySelector('#CLIENT_INFO_TERMINAL_SCREEN');
+          window.__stBell = pane.classList.contains('is-bell');
+          new MutationObserver(() => {
+            if (pane.classList.contains('is-bell')) window.__stBell = true;
+          }).observe(pane, { attributes: true, attributeFilter: ['class'] });
+        })()`
+      );
+      await keys.type(`printf '\\a'`);
+      await keys.key('Enter');
+      const rang = await until(() => keys.evaluate(`window.__stBell === true`), 5000);
+      checks.add('the bell is shown on the terminal', !!rang);
+
+      // The shell lays its line and its lists out for the size it was told;
+      // that has to be the size of the screen they are drawn on.
+      await keys.type('clear');
+      await keys.key('Enter');
+      await U.sleep(500);
+      await keys.type('stty size');
+      await keys.key('Enter');
+      const sized = await U.poll(
+        async () => {
+          for (const line of await lines()) {
+            const match = /^(\d+) (\d+)$/.exec(line);
+            if (match) return { rows: Number(match[1]), cols: Number(match[2]) };
+          }
+          return null;
+        },
+        8000,
+        200
+      );
+      const screen = await keys.evaluate(
+        `(() => {
+          const root = document.querySelector('#CLIENT_INFO_TERMINAL_SCREEN');
+          const measure = root.querySelector('.xterm-char-measure-element');
+          const cell = measure.getBoundingClientRect().width / (measure.textContent.length || 1);
+          return {
+            rows: root.querySelectorAll('.xterm-rows > div').length,
+            cols: Math.round(root.querySelector('.xterm-screen').getBoundingClientRect().width / cell),
+          };
+        })()`
+      );
+      checks.add(
+        'the shell is told the size of the screen it is drawn on',
+        !!sized && sized.rows === screen.rows && sized.cols === screen.cols,
+        { shell: sized, screen }
+      );
+    }
+  } finally {
+    keys.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -269,6 +412,9 @@ async function checkTerminal({ stack, checks, devtools, result }) {
     'the whole terminal is inside its pane, last row included',
     !!fit && fit.below <= 0 && fit.right <= 0 && fit.above <= 0 && fit.left <= 0,
     fit
+  );
+  await checkKeys({ checks, devtools, shell: result.terminal.shell }).catch((err) =>
+    checks.add('the keyboard checks ran', false, String(err && err.message))
   );
   // Escape belongs to the shell: it must not close the viewer.
   await evaluate(
