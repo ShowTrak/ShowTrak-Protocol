@@ -17,6 +17,10 @@ import type {
   AppMode,
   AppUpdateStatus,
   ResultTuple,
+  ServerIdentityExportResult,
+  ServerIdentityFileInfo,
+  ServerIdentityImportResult,
+  ServerIdentityState,
   ShowFileOpenOutcome,
   ShowFileUpgrade,
   Unsubscribe,
@@ -395,6 +399,19 @@ export interface ShowTrakAPI {
   OpenRequestedShow(): Promise<ResultTuple<ShowFileOpenOutcome>>;
   /** A show file was opened from the operating system: call OpenRequestedShow. */
   OnShowOpenRequested(callback: () => void): Unsubscribe;
+
+  // ---- Server identity (desktop only) -----------------------------------
+  GetServerIdentityState(): Promise<ServerIdentityState>;
+  /** Asks where to save, then writes the identity encrypted with the passphrase. */
+  ExportServerIdentity(Passphrase: string): Promise<ResultTuple<ServerIdentityExportResult>>;
+  /** Asks for an identity file and reports what it says about itself. */
+  PickServerIdentityImport(): Promise<ResultTuple<ServerIdentityFileInfo>>;
+  /** Opens the picked file; its identity takes effect at the next start. */
+  ImportServerIdentity(Passphrase: string): Promise<ResultTuple<ServerIdentityImportResult>>;
+  /** Drops an import that is still waiting for a restart. */
+  CancelServerIdentityImport(): Promise<ResultTuple<boolean>>;
+  /** Closes the app and starts it again. */
+  RestartForServerIdentity(): Promise<unknown>;
 
   // ---- Folders ----------------------------------------------------------
   OpenLogsFolder(): Promise<unknown>;

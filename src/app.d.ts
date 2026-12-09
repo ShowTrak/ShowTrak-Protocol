@@ -177,6 +177,44 @@ export interface ShowFileUpgrade {
 export type ShowFileOpenOutcome =
   { Status: 'Opened'; FilePath: string } | { Status: 'UpgradeRequired'; Upgrade: ShowFileUpgrade };
 
+/**
+ * A server's identity is what its clients know it by: the token they lock on
+ * to, the certificate they pinned and its key. It lives with the installation,
+ * not in the show file, and is moved to a replacement machine in a
+ * passphrase-protected file (ShowTrak Server, File menu).
+ */
+export interface ServerIdentityState {
+  /** SHA-256 of the certificate in use, colon-separated hex. */
+  Fingerprint: string;
+  /** Set while an imported identity is waiting for a restart to take effect. */
+  PendingImportFingerprint: string | null;
+}
+
+/** What an identity file says about itself, readable without its passphrase. */
+export interface ServerIdentityFileInfo {
+  FileName: string;
+  ExportedAt: number;
+  /** The host name of the machine it was exported on. */
+  ExportedFrom: string;
+  ServerVersion: string;
+  Fingerprint: string;
+  /** How many clients' keys are on record in it. */
+  ClientKeyCount: number;
+  /** True when it is the identity this server already has. */
+  IsCurrent: boolean;
+}
+
+export interface ServerIdentityExportResult {
+  FilePath: string;
+  Fingerprint: string;
+  ClientKeyCount: number;
+}
+
+export interface ServerIdentityImportResult {
+  /** The certificate this server will have after a restart. */
+  Fingerprint: string;
+}
+
 /** How a show file opened from the operating system arrived: it launched the app, or reached it running. */
 export type ShowFileRequestSource = 'Launch' | 'Running';
 
