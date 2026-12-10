@@ -604,6 +604,15 @@ export interface ClientVitalsHistory {
  */
 export type ClientEncryptionBlock = 'required' | 'key' | 'certificate';
 
+/**
+ * Two machines connected to the server as the same client at once (see
+ * ClientView.DuplicateIdentity).
+ */
+export interface ClientDuplicateIdentityView {
+  /** The addresses they are connected from. One, when both share an address. */
+  Addresses: string[];
+}
+
 /** Renderer-facing serialized client (superset across desktop + web surfaces). */
 export interface ClientView {
   Type?: string;
@@ -650,6 +659,12 @@ export interface ClientView {
    * them, which is what one does that pinned a different server's certificate.
    */
   EncryptionBlock?: ClientEncryptionBlock | null;
+  /**
+   * Set while two machines are connected as this client at once (Server
+   * 3.38.0+): one is a copy of the other (a cloned disk or virtual machine),
+   * and everything sent to the client reaches both. Null or absent otherwise.
+   */
+  DuplicateIdentity?: ClientDuplicateIdentityView | null;
   /**
    * Whether a Live Terminal can be opened on this client, and why not when it
    * cannot. Absent on servers before 3.38.0 and for things that are not
