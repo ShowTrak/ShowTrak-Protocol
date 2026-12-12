@@ -527,8 +527,15 @@ async function checkTerminal({ stack, checks, devtools, result, mode = '' }) {
   );
   checks.add('opening the Terminal tab connects', !!connected, await status());
   // Typed the way a keyboard would: into xterm's own input, then Enter.
+  //
+  // Read through a session with focus emulation on (as the keyboard checks
+  // are): on macOS a window behind others counts as hidden, Chromium then does
+  // not draw it, and xterm's rows stay empty however much the shell printed.
+  // Seen on a desk someone was using; the app itself draws as soon as it is
+  // looked at.
+  const watcher = await openSession(devtools);
   await U.sleep(1500);
-  await evaluate(
+  await watcher.evaluate(
     `(() => {
       const input = document.querySelector('#CLIENT_INFO_TERMINAL_SCREEN textarea');
       input.focus();
@@ -542,13 +549,16 @@ async function checkTerminal({ stack, checks, devtools, result, mode = '' }) {
     })()`
   );
   const screen = () =>
-    evaluate(`document.querySelector('#CLIENT_INFO_TERMINAL_SCREEN .xterm-rows').textContent`);
+    watcher.evaluate(
+      `document.querySelector('#CLIENT_INFO_TERMINAL_SCREEN .xterm-rows').textContent`
+    );
   const drawn = await U.poll(
     async () => (/UI-42-END/.test(await screen()) ? true : null),
     15000,
     300
   );
   checks.add('the tab shows what the shell prints', !!drawn, String(await screen()).slice(-300));
+  watcher.close();
   const layout = await evaluate(
     `(() => {
       const content = document.querySelector('#CLIENT_INFO_CONTENT');
