@@ -24,11 +24,20 @@ if (!opts.ndd || !opts.server) {
 
 // --- What the server accepts -------------------------------------------------
 const serverDir = path.resolve(opts.server);
-const oscSource = fs.readFileSync(
-  path.join(serverDir, 'src', 'Modules', 'OSC', 'index.ts'),
-  'utf8'
-);
+// The routes used to all be registered in OSC/index.ts; a server may also keep
+// them in sibling files there (osc-routes-*.ts), so read every one. Only the
+// set matters here, not the order.
+const oscDir = path.join(serverDir, 'src', 'Modules', 'OSC');
+const oscSource = fs
+  .readdirSync(oscDir)
+  .filter((file) => file.endsWith('.ts') && !file.endsWith('.d.ts'))
+  .map((file) => fs.readFileSync(path.join(oscDir, file), 'utf8'))
+  .join('\n');
 const routes = [...oscSource.matchAll(/CreateRoute\(\s*'([^']+)'/g)].map((m) => m[1]);
+if (!routes.length) {
+  console.error(`no OSC routes found in ${oscDir}`);
+  process.exit(2);
+}
 const MonitoringMethods = require(
   path.join(serverDir, 'dist', 'Modules', 'MonitoringMethods')
 ).Manager;
