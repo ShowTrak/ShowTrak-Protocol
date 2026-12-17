@@ -250,6 +250,21 @@ function diffCheckpoints(a, b, monitor) {
   const totalCpu = Object.values(byKind).reduce((s, v) => s + v.cpu, 0);
   const totalRssKB = Object.values(byKind).reduce((s, v) => s + v.rssKB, 0);
   for (const v of Object.values(byKind)) v.cpu = Number(v.cpu.toFixed(3));
+  // Non-Electron children alive at both checkpoints: long-lived helpers the app
+  // keeps running (an lsappinfo or osascript fed over stdin). The spawn estimate
+  // only sees processes started in the window, so these are counted here.
+  const resident = { cpu: 0, rssKB: 0, count: 0, byComm: {} };
+  for (const p of b.procs) {
+    const prev = before.get(p.pid);
+    if (p.helper || !prev) continue;
+    const cpu = Math.max(0, p.cpu - prev.cpu);
+    const comm = path.basename(p.comm || '?');
+    resident.cpu += cpu;
+    resident.rssKB += p.rss;
+    resident.count += 1;
+    resident.byComm[comm] = { cpu: Number(cpu.toFixed(3)), rssKB: p.rss };
+  }
+  resident.cpu = Number(resident.cpu.toFixed(3));
   return {
     seconds: (b.t - a.t) / 1000,
     totalCpu: Number(totalCpu.toFixed(3)),
@@ -257,6 +272,7 @@ function diffCheckpoints(a, b, monitor) {
     byKind,
     procs,
     exitedHelpers,
+    resident,
   };
 }
 

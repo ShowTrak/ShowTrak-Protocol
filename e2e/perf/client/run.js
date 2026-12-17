@@ -79,11 +79,17 @@ async function launchClient({ sandbox, electron, appDir, inspectPort, logName })
     },
   });
   if (!env.NODE_OPTIONS) delete env.NODE_OPTIONS;
+  // Extra Electron switches for one-off investigations (e.g. --inspect=9231 to
+  // profile the main process), as in server/run.js.
+  const extraArgs = process.env.PERF_EXTRA_ARGS
+    ? process.env.PERF_EXTRA_ARGS.split(' ').filter(Boolean)
+    : [];
   return C.launchElectron({
     electron,
     appDir,
     userDataDir: path.join(sandbox, 'userData'),
     env,
+    extraArgs,
     logFile: path.join(sandbox, logName || 'app.log'),
     rusageFile: path.join(sandbox, 'rusage.json'),
   });
@@ -350,6 +356,18 @@ async function runOnce(i, ctx) {
       .map((s) => s.total / 1024);
     metrics.rssMBAvgTotal = Number((C.mean(series) || 0).toFixed(1));
     metrics.helperProcesses = B.procs.filter((p) => p.helper).length;
+    // Long-lived helpers the app keeps running (see diffCheckpoints): counted in
+    // full here, since the spawn estimate below only sees processes started in
+    // the window.
+    metrics.residentChildren = {
+      count: win.resident.count,
+      cpu: win.resident.cpu,
+      rssMB: Number((win.resident.rssKB / 1024).toFixed(1)),
+    };
+    metrics.rssMB.totalInclResident = Number(
+      (metrics.rssMB.total + metrics.residentChildren.rssMB).toFixed(1)
+    );
+    extra.residentChildren = win.resident.byComm;
 
     // Child processes: exact (spawn hook) + observed (ps poller).
     const trace = C.readSpawnTrace(path.join(sandbox, 'spawns.jsonl'));
@@ -441,7 +459,11 @@ async function runOnce(i, ctx) {
       );
       metrics.cpuSeconds.spawnedChildrenEstimate = metrics.spawns.windowCpuEstimate;
       metrics.cpuSeconds.totalInclChildren = Number(
-        (metrics.cpuSeconds.total + metrics.spawns.windowCpuEstimate).toFixed(3)
+        (
+          metrics.cpuSeconds.total +
+          metrics.spawns.windowCpuEstimate +
+          metrics.residentChildren.cpu
+        ).toFixed(3)
       );
     }
     if (!opts.keep) {
