@@ -85,7 +85,7 @@ export interface ShowFileAssociations {
   /** The reg.exe invocations that register (or remove) the association, per-user (HKCU). */
   WindowsAssociationCommands(Action: 'register' | 'unregister', StubPath: string): string[][];
   /**
-   * Run from the app's entry before electron-squirrel-startup handles (and quits
+   * Run from the app's entry before HandleSquirrelStartup handles (and quits
    * on) the same events. Synchronous, as Squirrel waits on the hook process and
    * the app quits straight after. Returns the action taken, for logging and tests.
    * Never throws: a failed association must never fail the install itself.

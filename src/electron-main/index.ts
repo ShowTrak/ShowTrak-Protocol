@@ -4,8 +4,9 @@
 // Compiled JavaScript like @showtrak/protocol/runtime, for code that needs
 // Electron (its `app`, `shell`, `autoUpdater`, or a BrowserWindow) or exists
 // only for an Electron app's main process: the self-updater and its Squirrel
-// helpers, show file associations, the per-window guards and zoom shortcuts,
-// the first-paint signal, development reload and the renderer push bus.
+// helpers, Squirrel's install and update runs, show file associations, the
+// per-window guards and zoom shortcuts, the first-paint signal, development
+// reload and the renderer push bus.
 //
 // Named electron-main rather than electron: the apps' test suites stub the
 // 'electron' module by matching the end of the request, which would catch
@@ -19,6 +20,7 @@
 // packaged build's first update check.
 export * from './app-updater';
 export * from './squirrel-releases';
+export * from './squirrel-startup';
 export * from './file-associations';
 export * from './window-guards';
 export * from './window-zoom';

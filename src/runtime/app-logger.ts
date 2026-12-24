@@ -71,8 +71,9 @@ export interface AppLoggingOptions {
    */
   Colors?: LogColors;
   /**
-   * True for a Squirrel.Windows install or update run (electron-squirrel-startup),
-   * which should leave no log file behind: lines go to the console only.
+   * True for a Squirrel.Windows install, update or uninstall run
+   * (IsSquirrelStartupRun), which should leave no log file behind: lines go to
+   * the console only.
    */
   SkipFileWrites?: boolean;
   /** ShowTrak Server's log console. */
