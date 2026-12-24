@@ -13,6 +13,7 @@ import type {
   UpdateChannel,
   UpdateManagerStatus,
 } from '@showtrak/protocol';
+import type * as Flow from '@showtrak/protocol/flow';
 import type * as Timers from '@showtrak/protocol/timers';
 import type { UpdateChannel as RuntimeUpdateChannel } from '../src/runtime/update-channel';
 import type { Equal, Expect, Extends } from './helpers';
@@ -28,6 +29,7 @@ export type _ServerChannel = Expect<
 export type _AppMode = Expect<Equal<AppMode, 'SHOW' | 'EDIT'>>;
 export type _ServerMode = Expect<Equal<Awaited<ReturnType<ShowTrakAPI['GetMode']>>, AppMode>>;
 export type _TimersMode = Expect<Equal<Awaited<ReturnType<Timers.TimersAPI['GetMode']>>, AppMode>>;
+export type _FlowMode = Expect<Equal<Awaited<ReturnType<Flow.FlowAPI['GetMode']>>, AppMode>>;
 
 // Result narrows on its error slot; ResultTuple does not promise a value.
 export function Unwrap<T>(Answer: Result<T>): T | string {
@@ -45,6 +47,9 @@ export type _ServerUpdate = Expect<
 export type _TimersUpdate = Expect<
   Equal<Timers.PushMap['AppUpdate:Status'], [Status: AppUpdateStatus]>
 >;
+export type _FlowUpdate = Expect<
+  Equal<Flow.PushMap['AppUpdate:Status'], [Status: AppUpdateStatus]>
+>;
 
 // The Server's setting views are the shared settings framework's.
 export type _ServerSetting = Expect<Equal<SettingView, Setting>>;
@@ -55,3 +60,6 @@ export type _TimersSettingType = Expect<
 >;
 export type _TimersSettingIsSetting = Expect<Extends<Timers.SettingView, Setting>>;
 export type _TimersRequiresSave = Expect<Equal<Timers.SettingView['RequiresSave'], boolean>>;
+// Flow's are Timers'.
+export type _FlowSettingType = Expect<Equal<Flow.SettingType, Timers.SettingType>>;
+export type _FlowSetting = Expect<Equal<Flow.SettingView, Timers.SettingView>>;

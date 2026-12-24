@@ -23,11 +23,12 @@ shapes exchanged over Socket.IO between:
 - **ShowTrak SDKs** (e.g. the Android integration SDK)
 
 It also holds every other contract that crosses a process or network boundary
-in a ShowTrak desktop app (Server, Client and
-**[ShowTrak Timers](https://github.com/ShowTrak/ShowTrakTimers)**): each app's
+in a ShowTrak desktop app (Server, Client,
+**[ShowTrak Timers](https://github.com/ShowTrak/ShowTrakTimers)** and
+**[ShowTrak Flow](https://github.com/ShowTrak/ShowTrakFlow)**): each app's
 Electron preload bridge and IPC channels, its view models, its persisted
-formats, and the Timers Web Dashboard's socket. And it holds the code those
-desktop apps share rather than copy: see [Shared code](#shared-code).
+formats, and the sockets of the Timers Web Dashboard and the Flow Web UI. And
+it holds the code those desktop apps share rather than copy: see [Shared code](#shared-code).
 
 ## Why this repo exists
 
@@ -67,18 +68,19 @@ Import with **type-only** syntax:
 import type { HeartbeatPayload, Vitals } from '@showtrak/protocol';
 ```
 
-There are three type entry points, one per app surface. The root holds the
-wire every app shares plus ShowTrak Server's own contracts; ShowTrak Client and
-ShowTrak Timers each have their own, because their names overlap the Server's
-(each app has its own `GroupView`, `SettingView`, `window.API` and so on):
+There are four type entry points, one per app surface. The root holds the
+wire every app shares plus ShowTrak Server's own contracts; ShowTrak Client,
+ShowTrak Timers and ShowTrak Flow each have their own, because their names
+overlap the Server's (each app has its own `GroupView`, `SettingView`, `window.API` and so on):
 
 ```ts
 import type { ShowTrakAPI, ClientToServerEvents } from '@showtrak/protocol';
 import type { ClientPreloadAPI, ClientProfile } from '@showtrak/protocol/client';
 import type { TimersAPI, TimerView } from '@showtrak/protocol/timers';
+import type { FlowAPI, SceneView } from '@showtrak/protocol/flow';
 ```
 
-The `paths` mapping above resolves all three under both `node16` and `bundler`
+The `paths` mapping above resolves all four under both `node16` and `bundler`
 module resolution. A config without the mapping resolves them from
 `node_modules/@showtrak/protocol` (the `file:./shared` dependency) through the
 `exports` map, or `typesVersions` under `node10`.
@@ -107,13 +109,13 @@ the apps run in `npm run build:shared` with their own TypeScript, plus
 plain-JavaScript build scripts. Each entry point is held to what its
 environment provides:
 
-| Import                             | Source              | What it is                                                                                                                                                                                    | May use                                                                                     |
-| ---------------------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `@showtrak/protocol/runtime`       | `src/runtime`       | Node infrastructure: network-error classification, checksums, the update-channel rule, the logging primitives and the Server and Timers logger, the process guards, durable file writes       | Node. No Electron, no DOM. Main processes of all three apps                                 |
-| `@showtrak/protocol/common`        | `src/common`        | Isomorphic helpers: type guards, the loose version order, script argument parsing, the log levels' order                                                                                      | The language alone: no Node, DOM or Electron (`tsconfig.common.json`). Anywhere             |
-| `@showtrak/protocol/electron-main` | `src/electron-main` | Electron main-process helpers: the self-updater and its Squirrel helpers, show file associations, window guards and zoom shortcuts, the first-paint signal, dev reload, the renderer push bus | Node and Electron (electron-updater lazily). Main processes                                 |
-| `@showtrak/protocol/ui/<module>`   | `src/ui`            | The renderer kit, below: the Software Update modal, dialogs, toasts, Markdown, QR codes, menus                                                                                                | The DOM, and jQuery, Bootstrap and Howler as page globals. Server and Timers renderers only |
-| `shared/scripts/*.js`              | `scripts`           | Build, dev, test and release tooling: the main and renderer bundles, assets, CSS, `npm start`, `npm test`, `npm run publish`, the Electron locale trim                                        | Node, and the app's own build tools (esbuild, Electron, TypeScript). At build time          |
+| Import                             | Source              | What it is                                                                                                                                                                                    | May use                                                                                      |
+| ---------------------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `@showtrak/protocol/runtime`       | `src/runtime`       | Node infrastructure: network-error classification, checksums, the update-channel rule, the logging primitives and the desktop apps' logger, the process guards, durable file writes           | Node. No Electron, no DOM. Main processes of every app                                       |
+| `@showtrak/protocol/common`        | `src/common`        | Isomorphic helpers: type guards, the loose version order, script argument parsing, the log levels' order                                                                                      | The language alone: no Node, DOM or Electron (`tsconfig.common.json`). Anywhere              |
+| `@showtrak/protocol/electron-main` | `src/electron-main` | Electron main-process helpers: the self-updater and its Squirrel helpers, show file associations, window guards and zoom shortcuts, the first-paint signal, dev reload, the renderer push bus | Node and Electron (electron-updater lazily). Main processes                                  |
+| `@showtrak/protocol/ui/<module>`   | `src/ui`            | The renderer kit, below: the Software Update modal, dialogs, toasts, Markdown, QR codes, menus                                                                                                | The DOM, and jQuery, Bootstrap and Howler as page globals. Server, Timers and Flow renderers |
+| `shared/scripts/*.js`              | `scripts`           | Build, dev, test and release tooling: the main and renderer bundles, assets, CSS, `npm start`, `npm test`, `npm run publish`, the Electron locale trim                                        | Node, and the app's own build tools (esbuild, Electron, TypeScript). At build time           |
 
 What holds for all of it:
 
@@ -189,8 +191,8 @@ if (require.main === module) Bundle.main();
 
 ### The renderer kit
 
-`src/ui` is browser code that ShowTrak Server and ShowTrak Timers both run in
-their renderers (Server's window and Web UI, Timers' window), so a fix is made
+`src/ui` is browser code that ShowTrak Server, Timers and Flow all run in their
+renderers (Server's window and Web UI, Timers' and Flow's windows), so a fix is made
 once rather than ported by hand. `tsconfig.build.ui.json` compiles it to
 `dist/ui` (CommonJS plus declarations; `npm run build` includes it, and
 `npm run build:ui` runs it alone), and each module is its own entry point,
@@ -221,7 +223,7 @@ export const ConfirmationDialog = CreateConfirmationDialog({
 });
 ```
 
-ShowTrak Server and ShowTrak Timers build the kit with their own TypeScript
+ShowTrak Server, Timers and Flow build the kit with their own TypeScript
 (ShowTrak Client does not: it has no jQuery, and `tsconfig.build.json` never
 compiles `src/ui`), and typecheck their renderers against the built
 declarations:
@@ -241,11 +243,11 @@ declarations:
 
 The rules for code in `src/ui`:
 
-- It belongs here only when both apps run the same logic. One app's surfaces
+- It belongs here only when more than one app runs the same logic. One app's surfaces
   (Server's execution panel, Timers' Web Dashboard) stay in that app.
 - jQuery, Bootstrap and Howler are page globals loaded by `<script>` tags and
   are never imported. `src/ui/vendors.d.ts` declares Bootstrap and Howler for
-  both apps, so an app does not declare them again; `@types/jquery` types `$`.
+  every app, so an app does not declare them again; `@types/jquery` types `$`.
 - Nothing runs at import time: the apps' renderer tests `require()` these files
   under plain Node, with no `document`, `window` or `$`.
 
@@ -277,6 +279,7 @@ src/
   preload.d.ts        # ShowTrak Server's Electron preload bridges
   client/             # @showtrak/protocol/client: ShowTrak Client's preloads, profile
   timers/             # @showtrak/protocol/timers: ShowTrak Timers' IPC, views, Web Dashboard
+  flow/               # @showtrak/protocol/flow: ShowTrak Flow's IPC, views, Web UI
   runtime/            # @showtrak/protocol/runtime: Node code the apps share
   common/             # @showtrak/protocol/common: isomorphic code the apps share
   electron-main/      # @showtrak/protocol/electron-main: Electron main-process code the apps share

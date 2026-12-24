@@ -1,8 +1,9 @@
 // Channel allowlists and the preload contracts built on them
-// (src/app.d.ts, src/client/preload.d.ts, src/timers/api.d.ts).
+// (src/app.d.ts, src/client/preload.d.ts, src/timers/api.d.ts, src/flow/api.d.ts).
 
 import type { AssertTrue, ChannelListCheck } from '@showtrak/protocol';
 import type * as Client from '@showtrak/protocol/client';
+import type * as Flow from '@showtrak/protocol/flow';
 import type * as Timers from '@showtrak/protocol/timers';
 import type { Equal, Expect } from './helpers';
 
@@ -82,6 +83,21 @@ export type _TimersPush = Expect<
 >;
 export type _TimersSplash = Expect<
   Equal<Timers.PreloaderAPI['GetConfig'], () => Promise<Timers.AppConfigView>>
+>;
+
+// ShowTrak Flow.
+export type _FlowEveryMethodMapped = Expect<Equal<keyof Flow.FlowAPIChannels, keyof Flow.FlowAPI>>;
+export type _FlowEveryChannelUsed = Expect<
+  Equal<Flow.FlowAPIChannels[keyof Flow.FlowAPIChannels], Flow.InvokeChannel | Flow.PushChannel>
+>;
+export type _FlowInvoke = Expect<
+  Equal<InvokeMismatches<Flow.FlowAPI, Flow.FlowAPIChannels, Flow.InvokeMap>, never>
+>;
+export type _FlowPush = Expect<
+  Equal<PushMismatches<Flow.FlowAPI, Flow.FlowAPIChannels, Flow.InvokeMap, Flow.PushMap>, never>
+>;
+export type _FlowSplash = Expect<
+  Equal<Flow.PreloaderAPI['GetConfig'], () => Promise<Flow.AppConfigView>>
 >;
 
 // ShowTrak Client.

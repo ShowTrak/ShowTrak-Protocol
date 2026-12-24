@@ -13,6 +13,9 @@
       "timers": [
         "src/timers/index.d.ts"
       ],
+      "flow": [
+        "src/flow/index.d.ts"
+      ],
       "runtime": [
         "dist/runtime/index.d.ts"
       ],
@@ -39,6 +42,9 @@
     },
     "./timers": {
       "types": "./src/timers/index.d.ts"
+    },
+    "./flow": {
+      "types": "./src/flow/index.d.ts"
     },
     "./runtime": {
       "types": "./dist/runtime/index.d.ts",

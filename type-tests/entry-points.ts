@@ -8,6 +8,7 @@
 //     (ShowTrak Timers' today) resolves it from node_modules.
 
 import type {
+  AlertRuleView as ServerAlertRuleView,
   AppConfig,
   ClientToServerEvents,
   GroupView as ServerGroupView,
@@ -23,6 +24,14 @@ import type {
   LoadedSnapshot,
   Unsubscribe as ClientUnsubscribe,
 } from '@showtrak/protocol/client';
+import type {
+  AlertRuleView as FlowAlertRuleView,
+  FlowAPI,
+  PreloaderAPI as FlowPreloaderAPI,
+  SceneView,
+  Unsubscribe as FlowUnsubscribe,
+  WebUIClientToServerEvents as FlowWebUIClientToServerEvents,
+} from '@showtrak/protocol/flow';
 import type {
   DashboardTimer,
   GroupView as TimersGroupView,
@@ -40,19 +49,25 @@ import type { Equal, Expect, Extends } from './helpers';
 export type _ServerAPI = Expect<Equal<Extends<ShowTrakAPI, { GetMode: unknown }>, true>>;
 export type _ClientAPI = Expect<Equal<Extends<ClientPreloadAPI, { Loaded: unknown }>, true>>;
 export type _TimersAPI = Expect<Equal<Extends<TimersAPI, { ListTimers: unknown }>, true>>;
+export type _FlowAPI = Expect<Equal<Extends<FlowAPI, { ListFlows: unknown }>, true>>;
 export type _NotAny = Expect<Equal<Equal<TimerView, never>, false>>;
+export type _SceneNotAny = Expect<Equal<Extends<SceneView, { SceneID: number }>, true>>;
 
 // Names the apps share are different shapes in each entry point: the reason
-// Client and Timers contracts are not in the root barrel.
+// Client, Timers and Flow contracts are not in the root barrel.
 export type _GroupViewsDiffer = Expect<Equal<Equal<ServerGroupView, TimersGroupView>, false>>;
 export type _SettingViewsDiffer = Expect<Equal<Equal<ServerSettingView, TimersSettingView>, false>>;
 export type _SplashDiffers = Expect<Equal<Equal<ServerPreloaderAPI, TimersPreloaderAPI>, false>>;
+export type _FlowSplashDiffers = Expect<Equal<Equal<ServerPreloaderAPI, FlowPreloaderAPI>, false>>;
 export type _ServerSplash = Expect<
   Equal<ServerPreloaderAPI['GetConfig'], () => Promise<AppConfig>>
 >;
 
 // The shared plumbing each entry point re-exports is the same type.
 export type _Unsubscribe = Expect<Equal<ClientUnsubscribe, TimersUnsubscribe>>;
+export type _FlowUnsubscribe = Expect<Equal<ClientUnsubscribe, FlowUnsubscribe>>;
+// Flow's alert rules are the Server's.
+export type _FlowAlertRule = Expect<Equal<FlowAlertRuleView, ServerAlertRuleView>>;
 export type _LoadedProfile = Expect<Equal<LoadedSnapshot['Profile'], ClientProfile>>;
 export type _IpcResult = Expect<
   Equal<IpcResult<true>, [error: null, value: true] | [error: string, value: null]>
@@ -72,5 +87,12 @@ export type _DashboardLogin = Expect<
   Equal<
     Parameters<WebDashboardClientToServerEvents['auth:login']>[0],
     { password: string } | { token: string }
+  >
+>;
+// Flow's Web UI signs in the same way.
+export type _FlowWebUILogin = Expect<
+  Equal<
+    Parameters<FlowWebUIClientToServerEvents['auth:login']>[0],
+    Parameters<WebDashboardClientToServerEvents['auth:login']>[0]
   >
 >;
