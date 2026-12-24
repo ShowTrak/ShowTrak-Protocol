@@ -9,6 +9,12 @@ name: E2E
 # Runs nightly against main, on changes to the harness, by hand with any refs,
 # and from the Server and Client release workflows (workflow_call) so nothing
 # is published that breaks an older install.
+#
+# A ref is a branch, tag or SHA, or one of two names prepare.js looks up:
+# "latest" (the newest published release) and "beta" (the app's pre-release
+# line: its newest beta/x.y.z branch, or main when none is in progress). A
+# release workflow passes "beta" for the other app when it is gating a
+# pre-release, so a Server beta is tested with the Client beta and the reverse.
 
 on:
   schedule:
@@ -20,10 +26,10 @@ on:
   workflow_dispatch:
     inputs:
       server_ref:
-        description: ShowTrakServer ref to test (branch, tag or SHA)
+        description: ShowTrakServer ref to test (branch, tag or SHA; "beta" = its pre-release line)
         default: main
       client_ref:
-        description: ShowTrakClient ref to test
+        description: ShowTrakClient ref to test (branch, tag or SHA; "beta" = its pre-release line)
         default: main
       old_server_refs:
         description: Older servers to pair with the new client (comma-separated; "latest" = newest release)

@@ -1,12 +1,13 @@
 'use strict';
 // Fetch and build one ShowTrak app at a given ref, ready for the e2e scripts.
 //
-//   node prepare.js --app server|client|companion --ref <tag|branch|sha|latest> --dest <dir>
+//   node prepare.js --app server|client|companion --ref <tag|branch|sha|latest|beta> --dest <dir>
 //
 // `latest` is the newest published (non-pre-release) GitHub release: what users
-// have installed right now. The resolved version is printed on stdout (last line)
-// so CI can use it in names. A dest that already holds a build of the same commit
-// is reused.
+// have installed right now. `beta` is the app's pre-release line: its newest
+// `beta/x.y.z` branch, or main when there is none in progress (see prereleaseLine).
+// The resolved version is printed on stdout (last line) so CI can use it in names.
+// A dest that already holds a build of the same commit is reused.
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
@@ -56,16 +57,47 @@ async function latestRelease(repo) {
   return (await res.json()).tag_name;
 }
 
+// The branch an app's next pre-release is built from. A release workflow asks for
+// this when it is gating a pre-release: a Server beta is used with the Client
+// beta (features such as the live terminal need both ends), so that is the pair
+// to test, not the beta against the other app's stable main.
+//
+// It is the newest `beta/x.y.z` branch while that version is still ahead of the
+// newest stable release. Once x.y.z has been released the branch is history and
+// the work is on main again, so main is the answer (as it is for an app that has
+// no beta branch at all).
+async function prereleaseLine(repo) {
+  const heads = git(
+    ['ls-remote', '--heads', `https://github.com/${repo}.git`, 'refs/heads/beta/*'],
+    process.cwd()
+  );
+  const newest = heads
+    .split('\n')
+    .map((line) => (/refs\/heads\/beta\/(\d+\.\d+\.\d+)$/.exec(line) || [])[1])
+    .filter(Boolean)
+    .sort(U.compareVersions)
+    .pop();
+  if (!newest) return 'main';
+  const stable = await latestRelease(repo);
+  return U.compareVersions(newest, stable) > 0 ? `beta/${newest}` : 'main';
+}
+
+async function resolveRef(repo, ref) {
+  if (ref === 'latest') return latestRelease(repo);
+  if (ref === 'beta') return prereleaseLine(repo);
+  return ref;
+}
+
 async function main() {
   const opts = U.parseArgs(process.argv.slice(2), { app: null, ref: null, dest: null });
   const app = APPS[opts.app];
   if (!app || !opts.ref || !opts.dest) {
     console.error(
-      'usage: node prepare.js --app server|client|companion --ref <tag|branch|sha|latest> --dest <dir>'
+      'usage: node prepare.js --app server|client|companion --ref <tag|branch|sha|latest|beta> --dest <dir>'
     );
     process.exit(2);
   }
-  const ref = opts.ref === 'latest' ? await latestRelease(app.repo) : String(opts.ref);
+  const ref = await resolveRef(app.repo, String(opts.ref));
   const dest = path.resolve(opts.dest);
   fs.mkdirSync(dest, { recursive: true });
   if (!fs.existsSync(path.join(dest, '.git'))) {

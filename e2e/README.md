@@ -38,8 +38,11 @@ node prepare.js --app client --ref latest --dest /tmp/st/client-latest   # newes
 node prepare.js --app companion --ref v1.1.0 --dest /tmp/st/module-v1.1.0
 ```
 
-`--ref` takes a branch, tag, SHA or `latest` (the newest published release). A dest
-that already holds that commit is reused.
+`--ref` takes a branch, tag or SHA, or one of two names that are looked up:
+`latest` is the newest published release, and `beta` is the app's pre-release
+line (its newest `beta/x.y.z` branch while that version is still ahead of the
+newest release, otherwise `main`). A dest that already holds that commit is
+reused.
 
 ## Running
 
@@ -118,6 +121,9 @@ Client run from source only: a packaged Client ignores it.
 - by hand (Actions -> E2E -> Run workflow) with any refs;
 - from the Server and Client release workflows (`workflow_call`), with the commit
   being released, so a release that breaks an older install is not published.
+  A pre-release is paired with the other app's pre-release line (`beta`), a
+  stable release with the other app's `main`; both are also paired with the
+  latest releases.
 
 A failed run uploads the app logs and `result.json` files as an artifact.
 
