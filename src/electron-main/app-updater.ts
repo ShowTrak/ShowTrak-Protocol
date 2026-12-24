@@ -238,6 +238,7 @@ export function CreateAppUpdater(Options: AppUpdaterOptions): AppUpdaterManager 
   const { Owner, Repo, UserAgent, TempConfigName, Logger } = Options;
   const SQUIRREL_FEED_URL = `https://github.com/${Owner}/${Repo}/releases/latest/download/`;
   const GITHUB_RELEASE_BY_TAG_API = `https://api.github.com/repos/${Owner}/${Repo}/releases/tags/`;
+  const LATEST_RELEASE_URL = `https://github.com/${Owner}/${Repo}/releases/latest`;
 
   let autoUpdater: AppUpdater | null = null;
   let squirrelUpdaterInitialized = false;
@@ -429,6 +430,46 @@ export function CreateAppUpdater(Options: AppUpdaterOptions): AppUpdaterManager 
     forwardToRenderer(payload);
   }
 
+  // Whether the app has never had a full release, only pre-releases. Asked of
+  // github.com, as electron-updater does, because GitHub's API stops answering
+  // after 60 requests an hour from one network: "latest" is the release itself
+  // (with its tag_name), or the list of releases when there is no full one.
+  // Anything else is not a yes.
+  async function hasNoFullRelease(): Promise<boolean> {
+    try {
+      const Latest: unknown = JSON.parse(
+        await fetchText(LATEST_RELEASE_URL, { Accept: 'application/json', 'User-Agent': UserAgent })
+      );
+      return IsRecord(Latest) && typeof Latest.tag_name !== 'string';
+    } catch {
+      return false;
+    }
+  }
+
+  // Report a failure from an updater. A Stable check fails until the app's first
+  // full release, as its feed is GitHub's "latest" release. That is not an error
+  // to show: there is nothing to update to. The updaters' messages cannot tell
+  // it apart (Squirrel says "The connection was closed unexpectedly", as it does
+  // when the connection really was), so GitHub is asked.
+  let reportedError: unknown = null;
+  async function reportFailure(err: unknown, failure: AppUpdateStatus): Promise<void> {
+    // electron-updater reports a failed check twice, as an event and a rejection.
+    if (err instanceof Error && err === reportedError) return;
+    reportedError = err;
+    const check = lastStatus;
+    if (failure.state !== 'error' || updateChannel !== 'stable' || check?.state !== 'checking') {
+      sendAppUpdateStatus(failure);
+      return;
+    }
+    const nothingReleased = await hasNoFullRelease();
+    // The check has been answered meanwhile (the watchdog's time-out).
+    if (lastStatus !== check) return;
+    if (nothingReleased) Logger.log('Stable channel: there is no full release yet');
+    sendAppUpdateStatus(
+      nothingReleased ? { state: 'none', info: { reason: 'no_full_release' } } : failure
+    );
+  }
+
   function isMacDeveloperIdSignedBuild(): boolean {
     if (process.platform !== 'darwin') return true;
     if (cachedMacDeveloperIdSigned !== null) return cachedMacDeveloperIdSigned;
@@ -566,7 +607,7 @@ export function CreateAppUpdater(Options: AppUpdaterOptions): AppUpdaterManager 
       );
       SquirrelUpdater.on('error', (err: unknown) => {
         endSquirrelTracking();
-        sendAppUpdateStatus({ state: 'error', error: String(err) });
+        void reportFailure(err, { state: 'error', error: String(err) });
       });
     } catch {
       /* intentional: the Squirrel updater is unavailable in dev/unpackaged runs; wiring it is best-effort */
@@ -663,7 +704,10 @@ export function CreateAppUpdater(Options: AppUpdaterOptions): AppUpdaterManager 
         autoUpdater.on('update-not-available', (info: UpdateInfo) =>
           sendAppUpdateStatus({ state: 'none', info })
         );
-        autoUpdater.on('error', (err: unknown) => sendAppUpdateStatus(normalizeUpdaterError(err)));
+        autoUpdater.on(
+          'error',
+          (err: unknown) => void reportFailure(err, normalizeUpdaterError(err))
+        );
         autoUpdater.on('download-progress', (p: { percent?: number }) =>
           sendAppUpdateStatus({ state: 'downloading', percent: p && p.percent ? p.percent : 0 })
         );
@@ -738,7 +782,7 @@ export function CreateAppUpdater(Options: AppUpdaterOptions): AppUpdaterManager 
       Logger.log('checkForUpdates() returned');
     } catch (e) {
       Logger.error('checkForUpdates() failed:', e);
-      sendAppUpdateStatus(normalizeUpdaterError(e));
+      await reportFailure(e, normalizeUpdaterError(e));
     }
   }
 

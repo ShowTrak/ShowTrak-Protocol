@@ -1,7 +1,7 @@
 // src/electron-main/app-updater.ts: an app's own self-update flow. Ported from
 // ShowTrak Timers' main-app-updater tests (a superset of ShowTrak Server's),
 // run against one updater with Timers' identity. What depends on the identity
-// is checked for both apps in app-updater-identity.spec.js.
+// is checked for every app in app-updater-identity.spec.js.
 //
 //   - A check requested while an update is already being fetched (reopening the
 //     Software Update modal, or the periodic automatic check firing
@@ -281,6 +281,10 @@ test('install without a download in this session is refused', async () => {
 
 test('a check that throws is reported as an error status', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  // Offline: asking GitHub whether there is a full release fails too.
+  t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('offline');
+  });
   settle();
   updater.checkImpl = async () => {
     throw new Error('net::ERR_INTERNET_DISCONNECTED');
@@ -445,6 +449,147 @@ test('a beta lookup that fails falls back to the stable feed and still checks', 
   assert.ok(logger.lines('warn').some((L) => L.startsWith('Beta channel lookup failed')));
   updater.emit('update-not-available', {});
   Manager.SetUpdateChannel('stable');
+});
+
+// --- Stable before an app's first full release ----------------------------------
+
+// What electron-updater 6 reports for a repository with only pre-releases (as
+// ShowTrak Flow's was after 0.1.1): the event first, then the rejection.
+async function CheckWithNoPublishedVersions() {
+  const Failure = Object.assign(new Error('No published versions on GitHub'), {
+    code: 'ERR_UPDATER_NO_PUBLISHED_VERSIONS',
+  });
+  updater.checkImpl = async () => {
+    updater.emit('error', Failure);
+    throw Failure;
+  };
+  try {
+    await handlers['AppUpdate:Check']();
+    await flush();
+  } finally {
+    updater.checkImpl = async () => ({});
+  }
+}
+
+// GitHub's answer to "what is the latest full release?", and what was asked.
+function AnswerLatestRelease(t, Answer) {
+  const Fetches = [];
+  t.mock.method(globalThis, 'fetch', async (Url) => {
+    Fetches.push(Url);
+    return Answer();
+  });
+  return Fetches;
+}
+const LatestReleaseUrl = 'https://github.com/ShowTrak/ShowTrakTimers/releases/latest';
+const Page = (Body) => ({ ok: true, status: 200, text: async () => Body });
+// With no full release, "latest" is the list of releases, which names no release.
+const NoFullRelease = () => Page(JSON.stringify({ payload: { releasesIndexRoute: {} } }));
+
+test('a Stable check with no full release to find says there is nothing newer', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const Fetches = AnswerLatestRelease(t, NoFullRelease);
+  settle();
+  await CheckWithNoPublishedVersions();
+  // Asked once and answered once, though electron-updater reports it twice.
+  assert.deepEqual(Fetches, [LatestReleaseUrl]);
+  assert.deepEqual(statuses(), [
+    { state: 'checking' },
+    { state: 'none', info: { reason: 'no_full_release' } },
+  ]);
+  // The watchdog was stopped with it.
+  t.mock.timers.tick(60000);
+  assert.deepEqual(states(), ['checking', 'none']);
+});
+
+test('a failed Stable check stays an error unless GitHub says there is no full release', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const Expected = { state: 'error', error: 'No published versions on GitHub' };
+  for (const Answer of [
+    () => Page(JSON.stringify({ id: 1, tag_name: 'v2.0.1' })), // there is one
+    () => Page('<!DOCTYPE html>'), // a venue's sign-in page
+    () => ({ ok: false, status: 404 }),
+    () => Promise.reject(new Error('offline')),
+  ]) {
+    const Fetches = AnswerLatestRelease(t, Answer);
+    settle();
+    await CheckWithNoPublishedVersions();
+    assert.equal(Fetches.length, 1);
+    assert.deepEqual(statuses(), [{ state: 'checking' }, Expected]);
+  }
+});
+
+test('a failed Beta check is an error, whatever full releases there are', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const Fetches = AnswerLatestRelease(t, NoFullRelease);
+  Manager.SetUpdateChannel('beta');
+  settle();
+  await CheckWithNoPublishedVersions();
+  Manager.SetUpdateChannel('stable');
+  // Only the beta channel's own lookup, which found nothing; the check then failed as well.
+  assert.deepEqual(Fetches, [
+    'https://api.github.com/repos/ShowTrak/ShowTrakTimers/releases?per_page=30',
+  ]);
+  assert.equal(statuses().at(-1).state, 'error');
+  settle();
+});
+
+test('a Stable check that times out while GitHub is asked keeps the time-out', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  let AnswerNow = () => {};
+  AnswerLatestRelease(t, () => new Promise((resolve) => (AnswerNow = resolve)));
+  settle();
+  await handlers['AppUpdate:Check']();
+  updater.emit('error', new Error('No published versions on GitHub'));
+  t.mock.timers.tick(20000);
+  AnswerNow(NoFullRelease());
+  await flush();
+  assert.deepEqual(states(), ['checking', 'error']);
+  assert.equal(statuses().at(-1).info.reason, 'check_timeout');
+  settle();
+});
+
+test('a failure while downloading is reported at once, without asking GitHub', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const Fetches = AnswerLatestRelease(t, NoFullRelease);
+  settle();
+  await handlers['AppUpdate:Check']();
+  updater.emit('update-available', { version: '2.0.0' });
+  updater.emit('error', new Error('net::ERR_CONNECTION_RESET'));
+  assert.deepEqual(statuses().at(-1), { state: 'error', error: 'net::ERR_CONNECTION_RESET' });
+  assert.deepEqual(Fetches, []);
+  settle();
+});
+
+test('a Squirrel install on Stable is told the same before the first full release', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const Fetches = AnswerLatestRelease(t, NoFullRelease);
+  const Root = fs.mkdtempSync(path.join(os.tmpdir(), 'showtrak-squirrel-'));
+  fs.writeFileSync(path.join(Root, 'Update.exe'), '');
+  fs.mkdirSync(path.join(Root, 'app-0.1.1'));
+  squirrel.setFeedURL = () => {};
+  // Squirrel's words for GitHub's missing "latest" release, seen on Windows 11:
+  // nothing in them says 404.
+  const Failure = new Error(
+    'Command failed: 4294967295\nSystem.AggregateException: One or more errors occurred. ---> System.Net.WebException: The request was aborted: The connection was closed unexpectedly.'
+  );
+  squirrel.checkForUpdates = () => squirrel.emit('error', Failure);
+  const ExecPath = process.execPath;
+  settle();
+  try {
+    process.execPath = path.join(Root, 'app-0.1.1', 'ShowTrak Timers.exe');
+    const Checked = withPlatform('win32', () => handlers['AppUpdate:Check']());
+    process.execPath = ExecPath;
+    await Checked;
+    await flush();
+  } finally {
+    process.execPath = ExecPath;
+    delete squirrel.setFeedURL;
+    delete squirrel.checkForUpdates;
+    fs.rmSync(Root, { recursive: true, force: true });
+  }
+  assert.deepEqual(Fetches, [LatestReleaseUrl]);
+  assert.deepEqual(statuses().at(-1), { state: 'none', info: { reason: 'no_full_release' } });
+  settle();
 });
 
 // --- Automatic updates --------------------------------------------------------

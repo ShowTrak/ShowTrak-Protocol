@@ -152,7 +152,7 @@ function createUpdaterHarness() {
   };
 }
 
-/** The two apps' identities, as their updater modules pass them. */
+/** The apps' identities, as their updater modules pass them. */
 const APP_IDENTITIES = {
   Server: {
     Owner: 'ShowTrak',
@@ -165,6 +165,12 @@ const APP_IDENTITIES = {
     Repo: 'ShowTrakTimers',
     UserAgent: 'ShowTrakTimers',
     TempConfigName: 'showtrak-timers-app-update.yml',
+  },
+  Flow: {
+    Owner: 'ShowTrak',
+    Repo: 'ShowTrakFlow',
+    UserAgent: 'ShowTrakFlow',
+    TempConfigName: 'showtrak-flow-app-update.yml',
   },
 };
 
