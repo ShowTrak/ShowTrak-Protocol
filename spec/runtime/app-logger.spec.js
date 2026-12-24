@@ -16,8 +16,8 @@ const { CreateAppLogging } = require('../../dist/runtime/app-logger');
 const ENV_KEYS = ['LOG_LEVEL', 'LOG_TO_CONSOLE', 'LOG_TO_FILE', 'NODE_ENV'];
 // eslint-disable-next-line no-control-regex
 const ANSI = /\x1b\[[0-9;]*m/;
-// Colours as picocolors gives them on a terminal, so the "never in the file"
-// checks are meaningful.
+// Colours as CreateConsoleColors gives them on a terminal, so the "never in the
+// file" checks are meaningful.
 const COLORS = Object.fromEntries(
   [
     ['cyan', 36],
@@ -131,6 +131,41 @@ for (const AppName of APPS) {
     assert.deepEqual(Messages(await ReadLog(Logging, LogsDir)), ['to both', 'file only']);
   });
 }
+
+test('without Colors the console tags get CreateConsoleColors, decided as the logging is created', (t) => {
+  // The apps pass none: whether their console is coloured follows the same
+  // rule picocolors had (NO_COLOR, FORCE_COLOR, a terminal, Windows, CI).
+  const COLOR_KEYS = ['FORCE_COLOR', 'NO_COLOR'];
+  const Saved = Object.fromEntries(COLOR_KEYS.map((Key) => [Key, process.env[Key]]));
+  t.after(() => {
+    for (const Key of COLOR_KEYS) {
+      if (Saved[Key] === undefined) delete process.env[Key];
+      else process.env[Key] = Saved[Key];
+    }
+  });
+  const TagsWith = (Env) => {
+    for (const Key of COLOR_KEYS) delete process.env[Key];
+    Object.assign(process.env, Env);
+    const { Logging } = Create(t, { Colors: undefined });
+    // Decided: the environment saying the opposite from here on changes nothing.
+    for (const Key of COLOR_KEYS) delete process.env[Key];
+    if (Env.NO_COLOR) process.env.FORCE_COLOR = '1';
+    else process.env.NO_COLOR = '1';
+    Logging.configure({ toConsole: true });
+    const Printed = [];
+    const Mock = t.mock.method(console, 'log', (...Args) => Printed.push(Args));
+    Logging.CreateLogger('Console').info('line');
+    Mock.mock.restore();
+    assert.equal(Printed.length, 1);
+    return Printed[0][0];
+  };
+  assert.match(
+    TagsWith({ FORCE_COLOR: '1' }),
+    // eslint-disable-next-line no-control-regex
+    /^\[\x1b\[36mShowTrakTimers\x1b\[39m\] \[\x1b\[36mCONSOLE +\x1b\[39m\] \[\x1b\[36mINFO +\x1b\[39m\]$/
+  );
+  assert.match(TagsWith({ NO_COLOR: '1' }), /^\[ShowTrakTimers\] \[CONSOLE +\] \[INFO +\]$/);
+});
 
 test('every argument is its own line, in order', async (t) => {
   const { Logging, LogsDir } = Create(t);

@@ -88,6 +88,8 @@ test('the entry points load by package name', () => {
   const Runtime = require('@showtrak/protocol/runtime');
   for (const Name of [
     'CreateAppLogging',
+    'CreateConsoleColors',
+    'IsColorSupported',
     'InstallProcessGuards',
     'WriteAndSyncFileSync',
     'ReplaceFileSync',

@@ -19,6 +19,7 @@ export * from './network-errors';
 export * from './checksum';
 export * from './logging';
 export * from './app-logger';
+export * from './console-colors';
 export * from './update-channel';
 export * from './process-guards';
 export * from './files';
