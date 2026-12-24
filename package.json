@@ -68,7 +68,8 @@
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "typecheck": "node tooling/node_modules/typescript/bin/tsc -p tsconfig.json --noEmit && node tooling/node_modules/typescript/bin/tsc -p tooling/tsconfig.build.json --noEmit && node tooling/node_modules/typescript/bin/tsc -p tsconfig.common.json && node tooling/node_modules/typescript/bin/tsc -p tsconfig.build.ui.json --noEmit --typeRoots ./tooling/node_modules/@types && node tooling/node_modules/typescript/bin/tsc -p type-tests/tsconfig.json && node tooling/node_modules/typescript/bin/tsc -p type-tests/tsconfig.exports.json",
     "test": "npm run build && node --test \"spec/**/*.spec.js\"",
-    "lint": "node tooling/node_modules/eslint/bin/eslint.js -c tooling/lint.config.mjs .",
+    "lint": "node tooling/node_modules/eslint/bin/eslint.js -c tooling/lint.config.mjs . && npm run lint:md",
+    "lint:md": "node scripts/check-markdown.js e2e/work",
     "format": "node tooling/node_modules/prettier/bin/prettier.cjs \"**/*.{js,mjs,cjs,ts,md,json,yml}\" --write",
     "format:check": "node tooling/node_modules/prettier/bin/prettier.cjs \"**/*.{js,mjs,cjs,ts,md,json,yml}\" --check"
   },
