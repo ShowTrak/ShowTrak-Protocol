@@ -1,0 +1,958 @@
+name: Electron release
+
+# The build and release pipeline of the ShowTrak desktop apps (Server, Client
+# and Timers), in one place. Each app's .github/workflows/build-and-draft-release.yml
+# is a few lines that call this file at @main, so a fix made here reaches every
+# app and every branch with its next run, instead of being copied into six
+# files and missed in one.
+#
+# What runs is this file as it is on ShowTrak-Protocol main. The copy an app
+# carries under shared/.github/workflows/ is its submodule pin and is NOT what
+# runs, so nothing here may be read from shared/, and whatever is read from
+# the app (package.json, .nvmrc, npm run make, scripts/check-linux-packages.sh)
+# has to exist on the app's stable line as well as on its pre-release line.
+#
+# The jobs:
+#   ci-gate       waits for a green CI run of the commit
+#   preflight     refuses a release that cannot be right, before anything is built
+#   release-meta  version, product name and what was asked for
+#   make          builds the distributables on every platform
+#   e2e           the cross-repo end-to-end checks (Server and Client only)
+#   release       drafts the release, uploads every file, then publishes it
+#
+# A published release is never changed: its files are what people downloaded
+# and update from, and in a repository with GitHub's immutable releases setting
+# on, GitHub locks the files and the tag at the moment of publishing. So the
+# release job only ever writes to a draft: it creates one (or takes up the
+# draft an earlier attempt left), uploads to it, and publishing is the last
+# thing it does. A version that is already published is refused in the
+# preflight job; the way to replace it is a new version.
+#
+# To try a change to this file before every app gets it: push it on a branch
+# here, point a throwaway branch of an app at that branch (@branch instead of
+# @main in its build-and-draft-release.yml) and dispatch that with
+# release=none. Nothing is released by a build-only run.
+
+on:
+  workflow_call:
+    inputs:
+      macos_variant:
+        description: macOS distribution variant to build and release (unsigned, signed or signed-notarized)
+        required: true
+        type: string
+      release:
+        description: What to do with the built distributables (none = build only, draft, or publish)
+        required: true
+        type: string
+      linux_packages:
+        description: >-
+          apt packages the app's own build needs on the Linux runners, separated
+          by spaces, on top of the packaging tools this workflow installs itself
+        required: false
+        type: string
+        default: ''
+      e2e:
+        description: >-
+          The app's part in the cross-repo end-to-end checks: server, client,
+          or none for an app that takes no part in them
+        required: true
+        type: string
+    # The Apple signing and notarisation secrets, passed by name by the calling
+    # workflow. They are all this file can see of the caller's secrets. None is
+    # required here: an unsigned build needs none, and the make job checks for
+    # the ones a signed build needs, by name, before it uses them.
+    secrets:
+      MACOS_CERT_P12_BASE64:
+        required: false
+      MACOS_CERT_PASSWORD:
+        required: false
+      APPLE_SIGN_IDENTITY:
+        required: false
+      APPLE_API_KEY_ID:
+        required: false
+      APPLE_API_ISSUER_ID:
+        required: false
+      APPLE_API_PRIVATE_KEY:
+        required: false
+
+# What a job gets unless it says otherwise below. It is what the apps' own
+# copies of this workflow had: the release job creates the release, and the
+# build's token was deliberately left as it was. The calling job has to grant
+# at least this much (and actions: write for the CI gate); a called workflow
+# can ask for less than its caller grants, never for more.
+permissions:
+  contents: write
+
+jobs:
+  # Nothing is built, let alone released, from a commit CI has not passed. The
+  # release is usually dispatched straight after the push, so this waits for the
+  # CI run on the same commit rather than requiring it to have finished already.
+  #
+  # A CI run that fails gets one more try before the release is refused. Most
+  # red runs here have been a flaky test or a hosted runner that never started,
+  # not a defect, and a commit that fails twice is a much better sign of a real
+  # one. The failed jobs are re-run in the same run, so it is that run that
+  # turns green, on the commit's page as well as here.
+  ci-gate:
+    runs-on: ubuntu-latest
+    # Long enough for CI to queue behind a busy macOS pool, fail, and run its
+    # failed jobs again. The script gives up by itself a little before this.
+    timeout-minutes: 100
+    permissions:
+      # write, not read: re-running a run is a write.
+      actions: write
+    steps:
+      - name: Require a green CI run for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          runs_url="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&per_page=50"
+
+          # The jobs of a run that did not pass and the step each one stopped
+          # at, so the reason is on this page and not three clicks away.
+          failed_jobs() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$1/jobs?filter=latest&per_page=100" --jq '
+              .jobs[]
+              | select(.conclusion != null and .conclusion != "success" and .conclusion != "skipped")
+              | (.steps // []) as $steps
+              | ($steps | map(select(.conclusion == "failure")) | .[0].name) as $step
+              | "  \(.conclusion): \(.name)"
+                + (if $step then ", at the step \"\($step)\""
+                   elif ($steps | length) == 0 then ", never started (no runner picked it up)"
+                   else "" end)
+                + "\n    \(.html_url)"' || echo "  (the jobs could not be listed)"
+          }
+
+          started=$SECONDS
+          deadline=$((SECONDS + 90 * 60))
+          retried=""
+          retried_at=0
+          while :; do
+            if runs=$(gh api "$runs_url" --jq '.workflow_runs') && jq -e 'type == "array"' <<<"$runs" >/dev/null 2>&1; then
+              if jq -e 'any(.[]; .conclusion == "success")' <<<"$runs" >/dev/null; then
+                echo "CI passed for $SHA."
+                exit 0
+              fi
+              if jq -e 'length == 0' <<<"$runs" >/dev/null; then
+                if [ $((SECONDS - started)) -ge 600 ]; then
+                  echo "::error::There is no CI run for $SHA. CI runs when a commit is pushed to a branch: push it (or start CI for it by hand), then run this again."
+                  exit 1
+                fi
+                echo "No CI run for $SHA yet..."
+              elif jq -e 'all(.[]; .status == "completed")' <<<"$runs" >/dev/null; then
+                # Every CI run of this commit has finished and none passed. A
+                # run still on its first attempt has not had its second try.
+                first_try=$(jq -r '[.[] | select(.run_attempt == 1)] | sort_by(.created_at) | last | .id // empty' <<<"$runs")
+                if [ -z "$retried" ] && [ -n "$first_try" ]; then
+                  echo "CI run $first_try did not pass:"
+                  failed_jobs "$first_try"
+                  echo "Running its failed jobs once more before deciding."
+                  gh run rerun "$first_try" --failed --repo "$GITHUB_REPOSITORY" ||
+                    echo "The re-run could not be started from here (something else may have started it already)."
+                  retried=$first_try
+                  retried_at=$SECONDS
+                elif [ -n "$retried" ] && [ "$first_try" = "$retried" ] && [ $((SECONDS - retried_at)) -lt 300 ]; then
+                  # GitHub takes a moment to show a re-run as running again.
+                  echo "Waiting for the re-run of CI run $retried to start..."
+                else
+                  if [ -n "$retried" ] && [ "$first_try" = "$retried" ]; then
+                    echo "::error::CI did not pass for $SHA and its re-run did not start; refusing to build a release from it."
+                  elif [ -n "$retried" ]; then
+                    echo "::error::CI did not pass for $SHA, the second time either; refusing to build a release from it."
+                  else
+                    echo "::error::CI did not pass for $SHA, and it has been re-run before; refusing to build a release from it."
+                  fi
+                  while read -r id; do
+                    echo "CI run $id:"
+                    failed_jobs "$id"
+                  done < <(jq -r '.[].id' <<<"$runs")
+                  exit 1
+                fi
+              else
+                echo "Waiting for CI on $SHA..."
+              fi
+            else
+              echo "GitHub did not answer; trying again."
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::Timed out after 90 minutes waiting for CI on $SHA."
+              exit 1
+            fi
+            sleep 30
+          done
+
+  # Stops a release that cannot be right before anything is built, with the
+  # reason in the first minute instead of a wrong release forty minutes later:
+  #   - a version that is already published is not built again. A published
+  #     release is never changed (its files are what people have downloaded and
+  #     update from): a change goes out as a new version;
+  #   - a version whose tag is on another commit is refused: one version is one
+  #     commit;
+  #   - a stable release is refused while shared/ is pinned to a commit that is
+  #     not on ShowTrak-Protocol main (a pre-release only gets a warning).
+  # It also tells the other jobs whether this is a pre-release, and refuses a
+  # calling workflow that does not say which part the app has in the e2e checks.
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Check that this version can be released from this commit
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_MODE: ${{ inputs.release }}
+          E2E: ${{ inputs.e2e }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v$VERSION"
+          SHORT=${GITHUB_SHA:0:7}
+          FAILED=0
+          UNKNOWN=0
+          fail() {
+            echo "::error::$1"
+            FAILED=1
+          }
+
+          # Checked for every run, build-only ones too: anything but these three
+          # would pair the end-to-end checks with the wrong apps, or skip them,
+          # without saying so.
+          case "$E2E" in
+            server | client | none) ;;
+            *)
+              echo "::error::The calling workflow passed e2e: \"$E2E\". It has to be server, client or none (see the inputs of electron-release.yml)."
+              exit 1
+              ;;
+          esac
+
+          case "$VERSION" in *-*) PRERELEASE=true ;; *) PRERELEASE=false ;; esac
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "Version $VERSION ($([ "$PRERELEASE" = true ] && echo pre-release || echo stable)) at $SHORT, release mode: $RELEASE_MODE."
+
+          if [ "$RELEASE_MODE" != "publish" ] && [ "$RELEASE_MODE" != "draft" ]; then
+            echo "Build only: nothing is released, so there is nothing to check."
+            exit 0
+          fi
+
+          # GET an API path. Prints the answer, or nothing when GitHub says
+          # there is no such thing (404, or 422 for a commit that does not
+          # exist). Anything else is tried again and then fails the job: a
+          # check that could not be made must not pass as if it had been.
+          api() {
+            local out
+            for _ in 1 2 3; do
+              if out=$(gh api "$1" 2>"$RUNNER_TEMP/api-error"); then
+                printf '%s' "$out"
+                return 0
+              fi
+              if grep -qE 'HTTP (404|422)' "$RUNNER_TEMP/api-error"; then
+                return 0
+              fi
+              sleep 5
+            done
+            # To stderr: the caller captures what this prints.
+            echo "::error::GitHub did not answer for $1: $(head -c 300 "$RUNNER_TEMP/api-error")" >&2
+            return 1
+          }
+
+          # shared/ is the ShowTrak-Protocol submodule: the commit it is pinned
+          # to is read from this commit's tree, no checkout of it needed.
+          PIN=$(git ls-tree HEAD shared | awk '$2 == "commit" { print $3 }')
+          if [ -n "$PIN" ]; then
+            if COMPARE=$(api "repos/ShowTrak/ShowTrak-Protocol/compare/main...$PIN"); then
+              case "$(jq -r '.status // "missing"' <<<"${COMPARE:-null}")" in
+                behind | identical)
+                  echo "shared/ is at ${PIN:0:7}, which is on ShowTrak-Protocol main."
+                  ;;
+                *)
+                  MESSAGE="shared/ is pinned to ${PIN:0:7}, which is not on ShowTrak-Protocol main. It is only on a branch there, and is gone if that branch is deleted or rewritten."
+                  if [ "$PRERELEASE" = true ]; then
+                    echo "::warning::$MESSAGE Accepted for a pre-release; a stable release is refused until it is on main."
+                  else
+                    fail "$MESSAGE Land it on ShowTrak-Protocol main and pin a commit from there before a stable release."
+                  fi
+                  ;;
+              esac
+            else
+              UNKNOWN=1
+            fi
+          fi
+
+          # The tag, if it exists, and whether the release for it is public.
+          # A draft is not visible to this job's read-only token, which is the
+          # answer wanted: a draft may be rebuilt as often as it takes.
+          TAG_SHA=""
+          if COMMIT=$(api "repos/$GITHUB_REPOSITORY/commits/tags/$TAG"); then
+            TAG_SHA=$(jq -r '.sha // empty' <<<"${COMMIT:-null}")
+          else
+            UNKNOWN=1
+          fi
+          PUBLISHED=false
+          if RELEASE=$(api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG"); then
+            [ "$(jq -r '.draft' <<<"${RELEASE:-null}")" = "false" ] && PUBLISHED=true
+          else
+            UNKNOWN=1
+          fi
+          if [ "$UNKNOWN" = 1 ]; then
+            # A question GitHub did not answer (named above) is not a yes.
+            exit 1
+          fi
+
+          NEW_VERSION="give this commit a new version number (npm version <new> --no-git-tag-version, commit, push) and run this again"
+          if [ -n "$TAG_SHA" ] && [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
+            fail "Tag $TAG already exists at ${TAG_SHA:0:7}, and this run would build $SHORT. One version is one commit: $NEW_VERSION."
+          elif [ "$PUBLISHED" = true ]; then
+            fail "$TAG is already published, and a published release is never built again: its files are the ones people have downloaded and update from. To ship a fix or replace a bad file, publish a new version: $NEW_VERSION."
+          else
+            echo "$TAG is not published yet."
+          fi
+          exit "$FAILED"
+
+  release-meta:
+    needs: [ci-gate, preflight]
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      product_name: ${{ steps.version.outputs.product_name }}
+      macos_variant: ${{ steps.variant.outputs.macos_variant }}
+      variant_label: ${{ steps.variant.outputs.variant_label }}
+      release_mode: ${{ steps.variant.outputs.release_mode }}
+      should_release: ${{ steps.variant.outputs.should_release }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # The inputs arrive as plain text (a called workflow has no choice
+      # inputs), so anything unexpected falls to the safe side here: an unknown
+      # release mode builds without releasing, an unknown variant is the fully
+      # signed and notarised one.
+      - name: Resolve macOS variant
+        id: variant
+        env:
+          INPUT_VARIANT: ${{ inputs.macos_variant }}
+          INPUT_RELEASE: ${{ inputs.release }}
+        run: |
+          VARIANT="$INPUT_VARIANT"
+          RELEASE_MODE="$INPUT_RELEASE"
+
+          case "$RELEASE_MODE" in
+            publish|draft) ;;
+            *) RELEASE_MODE="none" ;;
+          esac
+
+          # This label calls out a build that is NOT the usual one. The title
+          # is just the version and the product, so it goes in the notes, and
+          # only when there is something to say.
+          case "$VARIANT" in
+            unsigned)
+              LABEL="Unsigned build: macOS will refuse to open this without an explicit Gatekeeper override."
+              ;;
+            signed)
+              LABEL="Signed but NOT notarized: macOS may still warn on first launch."
+              ;;
+            *)
+              VARIANT="signed-notarized"
+              LABEL=""
+              ;;
+          esac
+
+          {
+            echo "macos_variant=$VARIANT"
+            echo "variant_label=$LABEL"
+            echo "release_mode=$RELEASE_MODE"
+            echo "should_release=$([ "$RELEASE_MODE" = "none" ] && echo false || echo true)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Read version and product name from package.json
+        id: version
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          # The release title and the macOS zip the updater downloads are named
+          # after the product, read from the app's package.json ("ShowTrak
+          # Server", "ShowTrak Client", "ShowTrak Timers") so that nothing here
+          # names an app.
+          PRODUCT_NAME=$(node -p "require('./package.json').productName || require('./package.json').name")
+          {
+            echo "version=$VERSION"
+            echo "tag=v$VERSION"
+            echo "product_name=$PRODUCT_NAME"
+          } >> "$GITHUB_OUTPUT"
+
+  make:
+    needs: release-meta
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux is pinned, not ubuntu-latest: a native addon compiled on the
+        # runner (sqlite3, node-pty) needs the runner's glibc or newer on the
+        # user's machine, so a newer image would quietly raise the oldest
+        # distribution the packages run on (24.04 LTS today).
+        #
+        # The ARM64 Linux packages (Raspberry Pi and other ARM boards) are built
+        # in an Ubuntu 22.04 container on the ARM runner. They need the older
+        # system on purpose: Raspberry Pi OS 12 (Bookworm) has glibc 2.36, so
+        # packages built against 24.04's 2.39 would not load there; 22.04's 2.35
+        # covers Bookworm, Trixie and Ubuntu 22.04+. It is a container and not
+        # the ubuntu-22.04-arm runner because GitHub removes that runner image
+        # in April 2027, and the container does not go with it.
+        # The app's scripts/check-linux-packages.sh fails the build if anything
+        # in the packages needs more than Bookworm has.
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-24.04-arm
+            container: ubuntu:22.04
+
+    runs-on: ${{ matrix.os }}
+    # Empty for every build but the ARM64 Linux one, which means no container.
+    container: ${{ matrix.container }}
+    # A build takes two to four minutes and the longest in six months took
+    # just over six, so this only ever ends one that hangs. Without it GitHub
+    # lets a job run for six hours.
+    timeout-minutes: 30
+    env:
+      MACOS_VARIANT: ${{ needs.release-meta.outputs.macos_variant }}
+
+    steps:
+      # A bare container image has none of what a hosted runner image brings,
+      # so this installs what the steps below take for granted. git has to be
+      # there before the checkout: without it the checkout falls back to a
+      # download of the files, which has no submodule in it. sudo is there
+      # because the steps are written for a runner, where they are not root.
+      # The rest is the compiler, Python and packaging tools the build uses.
+      - name: Prepare the build container
+        if: matrix.container
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git sudo python3 build-essential pkg-config \
+            fakeroot dpkg-dev xz-utils zstd file tzdata
+          # The checkout belongs to the runner's account and the container
+          # runs as root, which git refuses to work in unless told it is safe.
+          git config --global --add safe.directory '*'
+          echo "LANG=C.UTF-8" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # shared/ is the ShowTrak-Protocol submodule; premake runs the full
+          # TypeScript build, which needs it present.
+          submodules: recursive
+
+      # The Node version is the app's own (.nvmrc at the commit being built),
+      # so a branch that moves to a newer Node is built with it.
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # What this workflow's own steps need: rpm for the rpm maker, zip for the
+      # zip maker (it runs the zip command) and binutils for readelf in the
+      # package check. The x64 image has all but rpm; the ARM64 build container
+      # has none of them, so they are named. On top of those comes what the
+      # app's native modules need to compile, which each app's calling workflow
+      # lists in linux_packages (a compiler for sqlite3 on ARM64, libudev for
+      # usb).
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          APP_PACKAGES: ${{ inputs.linux_packages }}
+        run: |
+          read -ra EXTRA <<<"$APP_PACKAGES"
+          sudo apt-get update
+          sudo apt-get install -y rpm zip binutils "${EXTRA[@]}"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate Apple signing secrets
+        if: runner.os == 'macOS' && env.MACOS_VARIANT != 'unsigned'
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          REQUIRED_VARS=(
+            MACOS_CERT_P12_BASE64
+            MACOS_CERT_PASSWORD
+          )
+
+          for VAR_NAME in "${REQUIRED_VARS[@]}"; do
+            if [ -z "${!VAR_NAME}" ]; then
+              echo "Missing required macOS signing secret: ${VAR_NAME}"
+              exit 1
+            fi
+          done
+
+      - name: Validate Apple notarization secrets
+        if: runner.os == 'macOS' && env.MACOS_VARIANT == 'signed-notarized'
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          REQUIRED_VARS=(
+            APPLE_API_KEY_ID
+            APPLE_API_ISSUER_ID
+            APPLE_API_PRIVATE_KEY
+          )
+
+          for VAR_NAME in "${REQUIRED_VARS[@]}"; do
+            if [ -z "${!VAR_NAME}" ]; then
+              echo "Missing required macOS notarization secret: ${VAR_NAME}"
+              exit 1
+            fi
+          done
+
+      - name: Import Developer ID certificate
+        if: runner.os == 'macOS' && env.MACOS_VARIANT != 'unsigned'
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+        run: |
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+          KEYCHAIN_PASSWORD="temporary-build-password"
+
+          echo "$MACOS_CERT_P12_BASE64" | base64 -D -o "$RUNNER_TEMP/signing-cert.p12"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security default-keychain -s "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" "/Users/runner/Library/Keychains/login.keychain-db"
+
+          security import "$RUNNER_TEMP/signing-cert.p12" \
+            -k "$KEYCHAIN_PATH" \
+            -P "$MACOS_CERT_PASSWORD" \
+            -T /usr/bin/codesign \
+            -T /usr/bin/security \
+            -T /usr/bin/productbuild
+
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+
+          RESOLVED_IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -n 1)
+          if [ -z "$RESOLVED_IDENTITY" ]; then
+            echo "No Developer ID Application identity found in imported keychain."
+            exit 1
+          fi
+
+          if [ -n "$APPLE_SIGN_IDENTITY" ] && [ "$APPLE_SIGN_IDENTITY" != "$RESOLVED_IDENTITY" ]; then
+            echo "Provided APPLE_SIGN_IDENTITY does not match imported identity."
+            echo "Provided: $APPLE_SIGN_IDENTITY"
+            echo "Resolved: $RESOLVED_IDENTITY"
+            exit 1
+          fi
+
+          echo "Using signing identity: $RESOLVED_IDENTITY"
+
+          {
+            echo "APPLE_KEYCHAIN_PATH=$KEYCHAIN_PATH"
+            echo "APPLE_SIGN_IDENTITY_RESOLVED=$RESOLVED_IDENTITY"
+          } >> "$GITHUB_ENV"
+
+      - name: Write notarization API key file
+        if: runner.os == 'macOS' && env.MACOS_VARIANT == 'signed-notarized'
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          printf '%s' "$APPLE_API_PRIVATE_KEY" > "$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
+
+      - name: Build unsigned distributables
+        if: runner.os != 'macOS' || env.MACOS_VARIANT == 'unsigned'
+        run: npm run make
+
+      - name: Build signed distributables
+        if: runner.os == 'macOS' && env.MACOS_VARIANT == 'signed'
+        env:
+          APPLE_SIGN_IDENTITY: ${{ env.APPLE_SIGN_IDENTITY_RESOLVED }}
+          APPLE_KEYCHAIN_PATH: ${{ env.APPLE_KEYCHAIN_PATH }}
+        run: npm run make
+
+      - name: Build signed + notarized distributables
+        if: runner.os == 'macOS' && env.MACOS_VARIANT == 'signed-notarized'
+        env:
+          APPLE_SIGN_IDENTITY: ${{ env.APPLE_SIGN_IDENTITY_RESOLVED }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          APPLE_API_KEY_PATH: ${{ runner.temp }}/AuthKey_${{ secrets.APPLE_API_KEY_ID }}.p8
+          APPLE_KEYCHAIN_PATH: ${{ env.APPLE_KEYCHAIN_PATH }}
+        run: |
+          for attempt in 1 2 3; do
+            if npm run make; then
+              exit 0
+            fi
+
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+
+            echo "Notarized make failed on attempt $attempt, retrying..."
+            sleep $((attempt * 30))
+          done
+
+      - name: Cleanup macOS signing materials
+        if: runner.os == 'macOS' && always() && env.MACOS_VARIANT != 'unsigned'
+        run: |
+          rm -f "$RUNNER_TEMP/signing-cert.p12"
+          rm -f "$RUNNER_TEMP/AuthKey_${{ secrets.APPLE_API_KEY_ID }}.p8"
+          security delete-keychain "$RUNNER_TEMP/app-signing.keychain-db" || true
+
+      # The ARM64 packages are the Raspberry Pi builds. A native addon for the
+      # wrong machine, or one needing a newer glibc than Raspberry Pi OS has,
+      # packages without complaint and only fails on the Pi, so check every
+      # binary before anything is uploaded. The script is the app's own
+      # (scripts/check-linux-packages.sh at the commit being built).
+      - name: Check the Linux packages
+        if: runner.os == 'Linux'
+        run: bash scripts/check-linux-packages.sh
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: make-${{ matrix.os }}-${{ runner.os == 'macOS' && env.MACOS_VARIANT || 'standard' }}
+          path: out/make/**
+          if-no-files-found: error
+
+  # The cross-repo end-to-end checks (e2e/ in this repository) on the commit
+  # being released: this app with the other app it will be used with, and both
+  # ways round with the latest releases (people upgrade one at a time), plus
+  # the Companion modules and the QLab definition. They run alongside the
+  # build, and nothing is released unless they pass.
+  #
+  # inputs.e2e says which of the two apps the calling repository is; that one
+  # is tested at the commit being built. The other is the app it will be used
+  # with: a pre-release is used with the other app's pre-release (features
+  # such as the live terminal need both ends), so that is what it is tested
+  # with ("beta" is the other app's pre-release line, or its main when it has
+  # none in progress), and a stable release is tested with the other app's
+  # stable main. An app that takes no part (Timers) passes none and skips this.
+  e2e:
+    needs: [ci-gate, preflight]
+    if: ${{ inputs.e2e != 'none' }}
+    # The workflow beside this file, at the same commit. It runs the e2e/
+    # harness of this repository's main.
+    uses: ./.github/workflows/e2e.yml
+    with:
+      server_ref: ${{ inputs.e2e == 'server' && github.sha || (needs.preflight.outputs.prerelease == 'true' && 'beta' || 'main') }}
+      client_ref: ${{ inputs.e2e == 'client' && github.sha || (needs.preflight.outputs.prerelease == 'true' && 'beta' || 'main') }}
+    permissions:
+      contents: read
+
+  release:
+    needs: [release-meta, make, e2e]
+    # Said outright, because a job that needs a skipped job is skipped too
+    # unless its condition says otherwise, and e2e is skipped for an app that
+    # takes no part in it. A skipped e2e is accepted only then (the preflight
+    # job has checked the input); in every other case the checks must have
+    # passed, like the build.
+    if: >-
+      ${{
+        !cancelled() &&
+        needs.release-meta.result == 'success' &&
+        needs.make.result == 'success' &&
+        (needs.e2e.result == 'success' || (inputs.e2e == 'none' && needs.e2e.result == 'skipped')) &&
+        needs.release-meta.outputs.should_release == 'true'
+      }}
+    runs-on: ubuntu-latest
+    # It takes about a minute (the longest in six months took under three), so
+    # this only ever ends one that hangs.
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ needs.release-meta.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.release-meta.outputs.version }}
+      RELEASE_PRODUCT_NAME: ${{ needs.release-meta.outputs.product_name }}
+      RELEASE_VARIANT_LABEL: ${{ needs.release-meta.outputs.variant_label }}
+      RELEASE_MODE: ${{ needs.release-meta.outputs.release_mode }}
+      RELEASE_REPO: ${{ github.repository }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # Full history + tags: the changelog below is derived from the commits
+          # since the previous release tag, and a shallow clone has neither.
+          fetch-depth: 0
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: release-artifacts
+          pattern: make-*
+          merge-multiple: true
+
+      - name: Generate macOS updater manifest
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const crypto = require('node:crypto');
+
+          const releaseRoot = path.resolve('release-artifacts');
+          const version = process.env.RELEASE_VERSION;
+          const productName = process.env.RELEASE_PRODUCT_NAME;
+          if (!version || !productName) {
+            throw new Error(
+              'RELEASE_VERSION and RELEASE_PRODUCT_NAME env vars are required to generate latest-mac.yml'
+            );
+          }
+
+          function walkFiles(dir) {
+            const entries = fs.readdirSync(dir, { withFileTypes: true });
+            const output = [];
+            for (const entry of entries) {
+              const fullPath = path.join(dir, entry.name);
+              if (entry.isDirectory()) {
+                output.push(...walkFiles(fullPath));
+              } else {
+                output.push(fullPath);
+              }
+            }
+            return output;
+          }
+
+          const files = walkFiles(releaseRoot);
+          const macZipFiles = files.filter((filePath) => {
+            const lowered = filePath.toLowerCase();
+            return lowered.endsWith('.zip') && lowered.includes('darwin');
+          });
+
+          if (macZipFiles.length === 0) {
+            console.log('No macOS zip artifact found, skipping latest-mac.yml generation.');
+            process.exit(0);
+          }
+
+          const preferredZip =
+            macZipFiles.find((filePath) => filePath.toLowerCase().includes('darwin-arm64')) ||
+            macZipFiles.find((filePath) => filePath.toLowerCase().includes('darwin-x64')) ||
+            macZipFiles[0];
+
+          const preferredDir = path.dirname(preferredZip);
+          const preferredBaseName = path.basename(preferredZip);
+          const archMatch = preferredBaseName.match(/darwin-(arm64|x64)/i);
+          const arch = (archMatch && archMatch[1]) ? archMatch[1].toLowerCase() : 'arm64';
+          // The zip the manifest points at is named after the product with a
+          // hyphen for each space ("ShowTrak-Server-darwin-arm64-1.2.3.zip"):
+          // a name GitHub stores as it is.
+          const canonicalZipName = `${productName.replace(/\s+/g, '-')}-darwin-${arch}-${version}.zip`;
+
+          // Keep compatibility with older naming styles while ensuring
+          // updater manifests always reference a stable canonical filename.
+          const aliasNames = [
+            canonicalZipName,
+            `${productName.replace(/\s+/g, '.')}-darwin-${arch}-${version}.zip`,
+          ];
+
+          for (const aliasName of aliasNames) {
+            const aliasPath = path.join(preferredDir, aliasName);
+            if (path.basename(preferredZip) === aliasName) continue;
+            if (!fs.existsSync(aliasPath)) {
+              fs.copyFileSync(preferredZip, aliasPath);
+              console.log(`Created macOS zip alias: ${aliasName}`);
+            }
+          }
+
+          const canonicalZipPath = path.join(preferredDir, canonicalZipName);
+          const zipSourcePath = fs.existsSync(canonicalZipPath) ? canonicalZipPath : preferredZip;
+
+          const zipBuffer = fs.readFileSync(zipSourcePath);
+          const sha512 = crypto.createHash('sha512').update(zipBuffer).digest('base64');
+          const zipSize = fs.statSync(zipSourcePath).size;
+          const zipName = canonicalZipName;
+          const releaseDate = new Date().toISOString();
+
+          const manifest = [
+            `version: ${version}`,
+            'files:',
+            `  - url: ${zipName}`,
+            `    sha512: ${sha512}`,
+            `    size: ${zipSize}`,
+            `path: ${zipName}`,
+            `sha512: ${sha512}`,
+            `releaseDate: '${releaseDate}'`,
+            '',
+          ].join('\n');
+
+          const outputPath = path.join(releaseRoot, 'latest-mac.yml');
+          fs.writeFileSync(outputPath, manifest, 'utf8');
+          console.log(`Generated ${outputPath} for ${zipName}`);
+          NODE
+
+      # Notes are built from the commits since the previous release rather than
+      # from GitHub's generated notes: those are assembled from merged pull
+      # requests, and the apps commit to their branches directly, so they would
+      # come out empty. The commit subjects are the changelog.
+      - name: Build release notes
+        run: |
+          # The tag for THIS release is excluded: on a re-run it already exists
+          # and points at HEAD, which would otherwise make the range empty.
+          # A stable release skips pre-release tags: its notes should cover
+          # everything since the last stable release, not since its own final
+          # beta (which would leave nothing but the release commit).
+          PREVIOUS_TAG=$(git tag --list 'v*' --sort=-v:refname \
+            | grep -vFx "$RELEASE_TAG" \
+            | { case "$RELEASE_TAG" in *-*) cat ;; *) grep -vF -e '-' ;; esac; } \
+            | head -n 1)
+
+          if [ -n "$PREVIOUS_TAG" ]; then
+            echo "Changelog range: ${PREVIOUS_TAG}..HEAD"
+            RANGE="${PREVIOUS_TAG}..HEAD"
+          else
+            echo "No previous tag found; using full history."
+            RANGE="HEAD"
+          fi
+
+          # Subjects only, newest first, minus the merges and the version-bump
+          # commit itself: "Release 1.2.3" says nothing in the changelog of
+          # release 1.2.3.
+          CHANGES=$(git log --no-merges --pretty=format:'- %s' "$RANGE" \
+            | grep -vE '^- Release [0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' \
+            || true)
+
+          {
+            if [ -n "$RELEASE_VARIANT_LABEL" ]; then
+              echo "> [!WARNING]"
+              echo "> ${RELEASE_VARIANT_LABEL}"
+              echo
+            fi
+
+            echo "## Changes"
+            echo
+            if [ -n "$CHANGES" ]; then
+              echo "$CHANGES"
+            else
+              echo "- No changes recorded since ${PREVIOUS_TAG:-the start of the project}."
+            fi
+
+            if [ -n "$PREVIOUS_TAG" ]; then
+              echo
+              echo "**Full changelog**: https://github.com/${RELEASE_REPO}/compare/${PREVIOUS_TAG}...${RELEASE_TAG}"
+            fi
+          } > release-notes.md
+
+          echo "--- release notes ---"
+          cat release-notes.md
+
+      # From here on the job writes to the release, and only ever to a DRAFT:
+      # it creates one, or takes up the one an earlier attempt of this version
+      # left behind. A release that is already published is not touched, here
+      # or in the steps below.
+      - name: Create or update draft release
+        run: |
+          TITLE="v${RELEASE_VERSION} - ${RELEASE_PRODUCT_NAME}"
+
+          # A version with a pre-release part (1.2.0-beta.1) is a GitHub
+          # pre-release: only Beta update channels and deliberate deploys pick
+          # it up, never GitHub's "latest" (which every stable install follows).
+          PRERELEASE_FLAG=""
+          case "$RELEASE_VERSION" in *-*) PRERELEASE_FLAG="--prerelease" ;; esac
+
+          if gh release view "$RELEASE_TAG" --repo "$RELEASE_REPO" >/dev/null 2>&1; then
+            IS_DRAFT=$(gh release view "$RELEASE_TAG" --repo "$RELEASE_REPO" --json isDraft -q .isDraft)
+            if [ "$IS_DRAFT" != "true" ]; then
+              # The preflight job refused this at the start of the run. Asked
+              # again here because the build takes a while: another run may
+              # have published the version in the meantime, and so may an
+              # earlier attempt of this job that got as far as publishing.
+              echo "::error::Release ${RELEASE_TAG} is already published, and a published release is never changed. Nothing was uploaded. If an earlier attempt of this run published it, it is complete (publishing is the last step, after every file is on it) and there is nothing left to do. Otherwise, to get this build out, give the commit a new version number and run this again."
+              exit 1
+            fi
+            # A draft from an earlier attempt: nobody has seen it, so it is
+            # pointed at this commit and finished. It is left a draft here
+            # (no --draft, which would also pull a published release back).
+            echo "Release ${RELEASE_TAG} exists as a draft; finishing it."
+            gh release edit "$RELEASE_TAG" --repo "$RELEASE_REPO" $PRERELEASE_FLAG --target "$GITHUB_SHA" --title "$TITLE" --notes-file release-notes.md
+          else
+            # A NEW release is always created as a draft, whatever the mode:
+            # the assets upload in the next step, a release published before
+            # them is a release people can download with nothing in it, and
+            # once published its files can no longer be added to.
+            if git ls-remote --exit-code --tags "https://github.com/${RELEASE_REPO}" "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+              gh release create "$RELEASE_TAG" --repo "$RELEASE_REPO" --verify-tag --draft $PRERELEASE_FLAG --title "$TITLE" --notes-file release-notes.md
+            else
+              echo "Tag ${RELEASE_TAG} does not exist yet; it is created at the built commit when the release is published."
+              # --target is the commit this run built: without it the tag is
+              # created on the default branch, which is only right when the
+              # release was built from main (not for a beta branch).
+              gh release create "$RELEASE_TAG" --repo "$RELEASE_REPO" --draft $PRERELEASE_FLAG --target "$GITHUB_SHA" --title "$TITLE" --notes-file release-notes.md
+            fi
+          fi
+
+      - name: Upload release assets
+        run: |
+          mapfile -t FILES < <(find release-artifacts -type f ! -name '.DS_Store' | sort)
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            echo "No release artifacts found."
+            exit 1
+          fi
+
+          # De-duplicated by the name the asset will have ONCE UPLOADED, not by
+          # its filename: GitHub rewrites spaces to dots, so "ShowTrak
+          # Server-darwin-arm64-1.2.3.zip" (what forge produces) and
+          # "ShowTrak.Server-darwin-arm64-1.2.3.zip" (the legacy-name alias the
+          # manifest step copies alongside it) are two files that land on one
+          # asset. Uploading both means the second either collides with the
+          # first or, under --clobber, deletes an asset the first one had
+          # already deleted and 404s. They are byte-identical copies, so the
+          # first one through wins and the other is skipped.
+          declare -A SEEN
+          UPLOAD_FILES=()
+          for file in "${FILES[@]}"; do
+            name=$(basename "$file")
+            asset_name="${name// /.}"
+            if [[ -n "${SEEN[$asset_name]:-}" ]]; then
+              echo "Skipping duplicate asset name: $asset_name ($file)"
+              continue
+            fi
+            SEEN[$asset_name]=1
+            UPLOAD_FILES+=("$file")
+          done
+
+          if [ "${#UPLOAD_FILES[@]}" -eq 0 ]; then
+            echo "No unique release assets found after de-duplication."
+            exit 1
+          fi
+
+          # The step before this one left a draft. It is looked at again here,
+          # so that the only thing ever uploaded to is a draft: --clobber below
+          # replaces a file of the same name, which finishing a draft needs (an
+          # earlier attempt may have uploaded half of them) and which must
+          # never happen to a release that is out.
+          IS_DRAFT=$(gh release view "$RELEASE_TAG" --repo "$RELEASE_REPO" --json isDraft -q .isDraft)
+          if [ "$IS_DRAFT" != "true" ]; then
+            echo "::error::Release ${RELEASE_TAG} is not a draft (any more), and a published release is never changed. Nothing was uploaded."
+            exit 1
+          fi
+
+          echo "Uploading ${#UPLOAD_FILES[@]} release assets to ${RELEASE_REPO}:${RELEASE_TAG}"
+          # --clobber rather than delete-then-upload: GitHub rewrites spaces in
+          # an asset name to dots, so deleting by the file's own basename never
+          # matched what was actually stored ("ShowTrak Server-1.2.3 Setup.exe"
+          # against "ShowTrak.Server-1.2.3.Setup.exe"), and the upload that
+          # followed collided with the asset the delete had just failed to
+          # remove. Only ever hit on a re-run, which is when it matters most.
+          gh release upload "$RELEASE_TAG" "${UPLOAD_FILES[@]}" --repo "$RELEASE_REPO" --clobber
+
+      # Last step on purpose. Everything above can be re-run against a draft
+      # nobody has seen; this is the one that makes it public, and with
+      # immutable releases on, nothing can be added, replaced or removed after
+      # it. So it only happens once every asset is actually on the release.
+      - name: Publish release
+        if: ${{ env.RELEASE_MODE == 'publish' }}
+        run: |
+          # A pre-release is published as one and is never made "latest".
+          case "$RELEASE_VERSION" in
+            *-*) gh release edit "$RELEASE_TAG" --repo "$RELEASE_REPO" --draft=false --prerelease --latest=false ;;
+            *) gh release edit "$RELEASE_TAG" --repo "$RELEASE_REPO" --draft=false --latest ;;
+          esac
+          echo "Published https://github.com/${RELEASE_REPO}/releases/tag/${RELEASE_TAG}"
