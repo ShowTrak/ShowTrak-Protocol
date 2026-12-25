@@ -357,6 +357,24 @@ Servers and Clients in every upgrade pairing, the Companion modules, and the QLa
 definition. CI runs it nightly, on changes to it, and from the Server and Client
 release workflows, so nothing is published that breaks an older install.
 
+## Suite status
+
+Every hour the [Suite status](.github/workflows/suite-status.yml) workflow looks
+through the Actions history of every public ShowTrak repository for a workflow
+that is failing, a schedule that has stopped, or a workflow that has been
+switched off, and writes what it finds to the
+[`ci-status`](https://github.com/ShowTrak/ShowTrak-Protocol/tree/ci-status)
+branch: `README.md` for people, `status.json` for programs.
+
+```sh
+gh api "repos/ShowTrak/ShowTrak-Protocol/contents/status.json?ref=ci-status" \
+  -H "Accept: application/vnd.github.raw"
+```
+
+It reports and never fails, so a red suite does not also send an email every
+hour. Run from a checkout, the same script covers the private repositories your
+`gh` login can see as well: `node .github/scripts/suite-status.js`.
+
 ## Part of ShowTrak
 
 | App                                                           | What it does                                                                |
