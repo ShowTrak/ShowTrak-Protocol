@@ -208,8 +208,9 @@ test('heading anchors are GitHub’s', () => {
     ['## \\`<b>bold</b>\\` end', 'bold-end'],
     ['## ``<i>x</i>` end', 'x-end'],
     ['## ``a &amp; b` c', 'a--b-c'],
-    // An escaped `<` starts no tag.
+    // An escaped `<` starts no tag, and neither does one with no `>` after it.
     ['## \\<b> is text', 'b-is-text'],
+    ['## <foo `&amp;`', 'foo-amp'],
     ['###### Deep', 'deep'],
     ['Setext Title\n============', 'setext-title'],
     ['Setext Section\n--------------', 'setext-section'],
@@ -263,6 +264,10 @@ test('an HTML anchor is a place to link to', () => {
   assert.deepEqual(check('``<a id="install"></a>`\n\n[a](#install)\n'), []);
   // After an escaped backtick the next one opens code.
   assert.deepEqual(check('\\``<a id="x"></a>`\n\n[a](#x)\n'), [`3:4 ${NO_ANCHOR('x')}`]);
+  // A `<` with no `>` after it starts no tag: the code after it is code.
+  assert.deepEqual(check('Text <value and `<a id="ghost"></a>`\n\n[a](#ghost)\n'), [
+    `3:4 ${NO_ANCHOR('ghost')}`,
+  ]);
 });
 
 test('a heading inside a quote is a place to link to', () => {

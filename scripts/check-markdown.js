@@ -26,7 +26,8 @@
 // link has to be on one line to be seen (one that wraps is not reported). The
 // text of a footnote, `[^1]: text`, is read like any other text. Code that is
 // only indented is not told from text, so a bracket in it is read as a
-// reference: put the code in a fence.
+// reference: put the code in a fence. In text, a backtick inside an HTML tag
+// still opens inline code: write `&#96;` there.
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -67,9 +68,11 @@ const AUTOLINK = /(?<!\]\([ \t]*)<[A-Za-z][A-Za-z0-9+.-]*:[^<>\s]*>/g;
 // a match is inline code when it has an inside.
 const CODE_SPAN = /\\.|(`+)(?!`)(.*?[^`])\1(?!`)|`+/g;
 // The same, and an HTML tag. Whichever starts first holds what is inside it: a
-// tag in code is text, and a backtick in a tag opens no code. A tag with no end
-// on its line may go on to the next.
-const CODE_OR_TAG = new RegExp(`${CODE_SPAN.source}|<\\/?[A-Za-z][^<>]*>?`, 'g');
+// tag in code is text, and a backtick in a tag opens no code.
+const CODE_OR_TAG = new RegExp(`${CODE_SPAN.source}|${HTML_TAG.source}`, 'g');
+// For the anchors, an opening tag that runs to the end of its line counts as
+// well: it may go on to the next.
+const CODE_OR_OPEN_TAG = new RegExp(`${CODE_SPAN.source}|<[A-Za-z][^<>]*(?:>|$)`, 'g');
 // Stands in for a piece of inline code while the text around it is read.
 const HELD_CODE = /\uE000(\d+)\uE001/g;
 // The `>` markers of a quote, as many as it is deep.
@@ -149,12 +152,12 @@ function decodeReferences(text) {
 function headingText(source) {
   // Inline code is read as it is written: `<button>` in it is text, not a
   // tag. It is taken out while the rest is read and put back at the end. A
-  // tag is left out; one with no end is text.
+  // tag is left out.
   const code = [];
   const text = source
     .replace(CODE_OR_TAG, (span, _ticks, inside) => {
       if (inside !== undefined) return `\uE000${code.push(inside) - 1}\uE001`;
-      return span.startsWith('<') && span.endsWith('>') ? '' : span;
+      return span.startsWith('<') ? '' : span;
     })
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
@@ -203,7 +206,7 @@ function collectAnchors(lines) {
       if (above.depth === depth && above.text.trim() !== '') addHeading(above.text);
     }
     // An id or a name in an HTML tag. One in inline code makes no anchor.
-    for (const [span] of line.matchAll(CODE_OR_TAG)) {
+    for (const [span] of line.matchAll(CODE_OR_OPEN_TAG)) {
       if (!span.startsWith('<')) continue;
       for (const match of span.matchAll(HTML_ANCHOR)) anchors.add(match[1].toLowerCase());
     }
