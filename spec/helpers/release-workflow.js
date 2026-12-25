@@ -338,18 +338,39 @@ if (verb === 'upload') {
 die('fake gh: unexpected command: ' + args.join(' '), 97);
 `;
 
+// The stand-in's programs are written once for the whole process, and each
+// caller has only a state file of its own. macOS inspects a new executable
+// file the first time it is run, which takes about a third of a second: with a
+// set of files for every test, that was most of the time these specs took.
+let fakeBin = null;
+function fakeBinDir() {
+  if (fakeBin) return fakeBin;
+  const bin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'st-release-fake-bin-')));
+  process.on('exit', () => fs.rmSync(bin, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(bin, 'fake-gh.js'), FAKE_GH);
+  fs.writeFileSync(
+    path.join(bin, 'gh'),
+    `#!/bin/sh\nexec "${process.execPath}" "${path.join(bin, 'fake-gh.js')}" "$@"\n`,
+    { mode: 0o755 }
+  );
+  // The preflight waits five seconds between tries of a call GitHub refused.
+  fs.writeFileSync(path.join(bin, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  fakeBin = bin;
+  return bin;
+}
+
 /**
  * Puts the stand-in gh (and a sleep that does not wait) first on the PATH of
  * the steps run through the returned `env`.
- * @param {string} dir a scratch folder of the caller's
+ * @param {string} dir a scratch folder of the caller's, for the stand-in's state
  * @param {object} [initial] the state to start from: `release` (tag, draft,
  *   prerelease, target, title, notes, assets), `tag` ({ name, sha }),
  *   `immutable`, `pinStatus`, `failNext` (the next so many calls fail)
  */
 function fakeGh(dir, initial = {}) {
-  const bin = path.join(dir, 'fake-bin');
+  const bin = fakeBinDir();
   const stateFile = path.join(dir, 'fake-gh-state.json');
-  fs.mkdirSync(bin, { recursive: true });
+  fs.mkdirSync(dir, { recursive: true });
   const write = (state) => fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
   write({
     release: null,
@@ -362,14 +383,6 @@ function fakeGh(dir, initial = {}) {
     // Every edit of, or upload to, a release that was already published.
     changedPublished: [],
   });
-  fs.writeFileSync(path.join(bin, 'fake-gh.js'), FAKE_GH);
-  fs.writeFileSync(
-    path.join(bin, 'gh'),
-    `#!/bin/sh\nexec "${process.execPath}" "${path.join(bin, 'fake-gh.js')}" "$@"\n`,
-    { mode: 0o755 }
-  );
-  // The preflight waits five seconds between tries of a call GitHub refused.
-  fs.writeFileSync(path.join(bin, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   const read = () => JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   return {
     env: {

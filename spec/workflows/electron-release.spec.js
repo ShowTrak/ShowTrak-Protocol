@@ -90,6 +90,25 @@ const APPS = [
   { Product: 'ShowTrak Timers', Package: 'showtrak-timers' },
 ];
 
+// What the tests below can share is made once, in here, and removed at the end.
+// This file starts a few hundred processes; the less it does, the less it
+// slows the specs that run beside it, some of which are timed.
+let SharedRoot = null;
+function Shared(Name) {
+  SharedRoot ??= fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'st-release-spec-shared-')));
+  const Dir = path.join(SharedRoot, Name);
+  fs.mkdirSync(Dir, { recursive: true });
+  return Dir;
+}
+test.after(() => {
+  if (SharedRoot) fs.rmSync(SharedRoot, { recursive: true, force: true, maxRetries: 5 });
+});
+
+// Making the scratch repository below takes some twenty git commands, and most
+// tests want the same one: each different repository is made once, and a test
+// gets its own copy of it.
+const REPO_TEMPLATES = new Map();
+
 /**
  * A small app repository checked out as the runner would have it: a history
  * with the tags of two earlier releases (v1.1.0 and v1.2.0-beta.1), and
@@ -101,6 +120,18 @@ function AppRepo(
   Version,
   { Product = APPS[0].Product, Package = APPS[0].Package, Pinned = false } = {}
 ) {
+  const Key = JSON.stringify([Version, Product, Package, Pinned]);
+  if (!REPO_TEMPLATES.has(Key)) {
+    const Template = Shared(path.join('repos', String(REPO_TEMPLATES.size)));
+    const Head = MakeAppRepo(Template, Version, { Product, Package, Pinned });
+    REPO_TEMPLATES.set(Key, { Template, Head });
+  }
+  const { Template, Head } = REPO_TEMPLATES.get(Key);
+  fs.cpSync(Template, Dir, { recursive: true });
+  return Head;
+}
+
+function MakeAppRepo(Dir, Version, { Product, Package, Pinned }) {
   Git(Dir, 'init', '--quiet', '--initial-branch=main');
   const Commit = (Subject, PackageVersion) => {
     if (PackageVersion) {
@@ -390,18 +421,31 @@ test('the build artifacts keep the names the release job and the installer check
   assert.match(Download, /^ {10}merge-multiple: true$/m);
 });
 
-/** Runs the step that installs the Linux packages, with a sudo that only takes notes. */
+/** A folder with a sudo that only takes notes, in the file $SUDO_NOTES names. */
+function FakeSudo() {
+  const Dir = Shared('sudo');
+  const File = path.join(Dir, 'sudo');
+  if (!fs.existsSync(File)) {
+    fs.writeFileSync(
+      File,
+      '#!/bin/sh\nfor arg in "$@"; do printf \'[%s]\' "$arg" >> "$SUDO_NOTES"; done\necho >> "$SUDO_NOTES"\n',
+      { mode: 0o755 }
+    );
+  }
+  return Dir;
+}
+
+/** Runs the step that installs the Linux packages, with that sudo. */
 function InstallLinuxPackages(t, Packages) {
   const Dir = TempDir(t);
   const Notes = path.join(Dir, 'sudo.log');
-  fs.writeFileSync(
-    path.join(Dir, 'sudo'),
-    `#!/bin/sh\nfor arg in "$@"; do printf '[%s]' "$arg" >> "${Notes}"; done\necho >> "${Notes}"\n`,
-    { mode: 0o755 }
-  );
   const Result = Helper.runJobStep(Job('make'), 'Install Linux packaging tools', {
     cwd: Dir,
-    env: { PATH: `${Dir}${path.delimiter}${process.env.PATH}`, APP_PACKAGES: Packages },
+    env: {
+      PATH: `${FakeSudo()}${path.delimiter}${process.env.PATH}`,
+      SUDO_NOTES: Notes,
+      APP_PACKAGES: Packages,
+    },
   });
   assert.equal(Result.status, 0, Result.output);
   return { Dir, Commands: fs.readFileSync(Notes, 'utf8').trim().split('\n') };
@@ -430,7 +474,8 @@ test('the package list is only ever a list of words', { skip: CANNOT_RUN }, (t) 
     Commands[1],
     '[apt-get][install][-y][rpm][zip][binutils][a;][touch][made-by-the-input][$(touch][another)]'
   );
-  assert.deepEqual(fs.readdirSync(Dir).sort(), ['sudo', 'sudo.log']);
+  // Nothing but the notes was made: neither touch ran.
+  assert.deepEqual(fs.readdirSync(Dir), ['sudo.log']);
   // The step runs in the ARM64 build container too, where a step that names
   // no shell gets sh, which has no arrays.
   assert.match(
