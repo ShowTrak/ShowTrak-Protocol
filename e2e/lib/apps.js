@@ -209,6 +209,64 @@ function scanLogs(dir, re, limit = 25) {
   return hits;
 }
 
+// The log files an app writes itself, one a day, with the time on every line
+// (Logs/<App>-2026-12-25.log). Its stdout, which the launch keeps in a .log file
+// of its own, has the same lines without the time, so it is only read when the
+// app has written no file of its own.
+function timedLogs(dir) {
+  const all = [];
+  const walk = (d) => {
+    for (const entry of fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }) : []) {
+      const p = path.join(d, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== 'userData') walk(p);
+      } else if (/\.log$/.test(entry.name)) {
+        all.push(p);
+      }
+    }
+  };
+  walk(dir);
+  const dated = all.filter((p) => /-\d{4}-\d\d-\d\d\.log$/.test(p));
+  return dated.length ? dated : all;
+}
+
+// Where the sandbox's logs end now: hand it to logsSince() later to read only
+// what was written in between.
+function logMarks(dir) {
+  const marks = new Map();
+  for (const p of timedLogs(dir)) {
+    try {
+      marks.set(p, fs.statSync(p).size);
+    } catch {
+      /* gone */
+    }
+  }
+  return marks;
+}
+
+// What the sandbox's logs gained since logMarks(): the first `limit` lines of
+// each file (what follows a request is in the first second), and how many more
+// there were.
+function logsSince(dir, marks, limit = 60) {
+  const out = [];
+  for (const p of timedLogs(dir)) {
+    let written;
+    try {
+      written = fs.readFileSync(p).subarray(marks.get(p) || 0);
+    } catch {
+      continue;
+    }
+    const lines = written
+      .toString('utf8')
+      .split('\n')
+      .filter((line) => line.trim());
+    const name = path.relative(dir, p);
+    for (const line of lines.slice(0, limit)) out.push(`${name}: ${line.slice(0, 300)}`);
+    if (lines.length > limit) out.push(`${name}: (${lines.length - limit} more lines)`);
+  }
+  return out;
+}
+
 module.exports = {
   IS_WIN,
   IS_LINUX,
@@ -223,4 +281,6 @@ module.exports = {
   launchApp,
   killApp,
   scanLogs,
+  logMarks,
+  logsSince,
 };
