@@ -25,9 +25,10 @@
 //    behind can change what another sees. The temp folder is the file's own
 //    for the same reason, and because it is deleted when the file has ended:
 //    what tests leave in the system's temp folder otherwise stays there, run
-//    after run (the Server's suite left 179 folders on every run, 60 MB on a
-//    Mac and 139 MB on Linux; on a machine whose /tmp is held in memory with a
-//    quota that filled it up in a day, and from then on every run failed).
+//    after run (the Server's suite left about 180 folders and 139 MB on every
+//    run, measured on Linux and on a Mac; on a machine whose /tmp is held in
+//    memory with a quota that filled it up in a day, and from then on every
+//    run failed).
 //
 // 2. No result is lost without the run failing. The suite used to run under
 //    `node --test --test-force-exit`. With that flag node ends a test file's
