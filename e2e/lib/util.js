@@ -123,6 +123,15 @@ function log(...parts) {
   process.stderr.write(`[${new Date().toISOString().slice(11, 19)}] ${parts.join(' ')}\n`);
 }
 
+// The time of day to the millisecond, on the clock the apps stamp their own log
+// lines with (local time), so that what the harness saw can be read next to
+// what they wrote.
+function clock(at = Date.now()) {
+  const d = new Date(at);
+  const p = (n, width = 2) => String(n).padStart(width, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
+}
+
 // A fresh, uniquely named directory under WORK_ROOT.
 function workDir(label) {
   const dir = path.join(WORK_ROOT, `${label}-${stamp()}-${process.pid}`);
@@ -202,6 +211,7 @@ module.exports = {
   execFileP,
   stamp,
   log,
+  clock,
   workDir,
   readJson,
   compareVersions,

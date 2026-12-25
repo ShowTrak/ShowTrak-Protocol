@@ -131,6 +131,13 @@ A failed run uploads the app logs and `result.json` files as an artifact.
 
 - Keep new checks version-aware: gate them on `U.atLeast(version, 'x.y.z')` and
   `checks.skip(...)` older versions, rather than failing them.
+- A check that changes a script waits for the Server to deploy it again
+  (`executions.untilDeployed` in `lib/executions.js`) before it asks for a run.
+  That deployment follows the change by about half a second and clears every
+  finished execution from the Server's list, so a run asked for just before it
+  can end and disappear without the Server ever reporting it. A run that gets no
+  result within 30 s is reported with every list the Server pushed meanwhile and
+  what both apps logged.
 - The Companion scenario's `new` checks track `companion-module-showtrak-server`
   `main`. When the module gains a feature, add its checks to
   `companion/scenario.mjs` in the same change.

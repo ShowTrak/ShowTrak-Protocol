@@ -11,7 +11,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const U = require('./lib/util');
+const A = require('./lib/apps');
 const { startStack, waitClientOnline, logProblems, CLIENT_SLUG } = require('./lib/stack');
+const { Executions } = require('./lib/executions');
 const { rendererEval } = require('./lib/cdp');
 const { checkEncryption } = require('./lib/encryption');
 const { checkTerminal } = require('./lib/terminal');
@@ -89,14 +91,15 @@ async function main() {
       forceNew: true,
       auth: { apiKey: stack.apiKey },
     });
-    const seen = { updates: 0, last: null, events: {}, executions: null };
+    const seen = { updates: 0, last: null, events: {} };
+    const executions = new Executions();
     sdk.onAny((event, payload) => {
       seen.events[event] = (seen.events[event] || 0) + 1;
       if (event === 'ClientUpdated' && payload && payload.UUID === stack.uuid) {
         seen.updates++;
         seen.last = payload;
       }
-      if (event === 'UpdateScriptExecutions' && Array.isArray(payload)) seen.executions = payload;
+      if (event === 'UpdateScriptExecutions') executions.record(payload);
     });
     const command = (name, args) =>
       new Promise((resolve) => {
@@ -150,26 +153,52 @@ async function main() {
     const executionsOnSdk = U.atLeast(stack.server.version, '3.34.0');
     // Each run answers with its own execution: two runs of one script a
     // moment apart are told apart by what has already been handed back.
+    //
+    // The execution is looked for among every row the server has pushed, not
+    // only in its newest list: a finished row is cleared from the list by the
+    // next deployment of the scripts, which can be a fraction of a second later.
     const handedBack = new Set();
     const runAndSettle = async (scriptSlug) => {
+      const asked = Date.now();
+      const marks = {
+        server: A.logMarks(stack.serverSandbox.dir),
+        client: A.logMarks(stack.clientSandbox.dir),
+      };
       const ack = await command('script.client', { slug: CLIENT_SLUG, scriptSlug });
       if (!ack.ok) return { ack };
       const started = Date.now();
-      const exec = await U.poll(
-        () =>
-          (seen.executions || []).find(
-            (e) =>
-              e.Script &&
-              e.Script.ID === scriptSlug &&
-              e.Status !== 'Pending' &&
-              e.Timer.Start >= started - 2000 &&
-              !handedBack.has(e.RequestID)
-          ),
-        30000,
-        200
+      const exec = await executions.until(
+        (e) =>
+          e.Script &&
+          e.Script.ID === scriptSlug &&
+          e.Status !== 'Pending' &&
+          e.Timer.Start >= started - 2000 &&
+          !handedBack.has(e.RequestID),
+        30000
       );
-      if (exec) handedBack.add(exec.RequestID);
-      return { ack, exec };
+      if (exec) {
+        handedBack.add(exec.RequestID);
+        return { ack, exec };
+      }
+      // The server took the run and never said how it ended. What it did say,
+      // and what both apps wrote down meanwhile, is all there is to explain it,
+      // so it goes with the result (and into the output, where a CI log keeps it).
+      const missing = {
+        ack,
+        asked: U.clock(asked),
+        waitedMs: Date.now() - started,
+        pushed: executions.timeline(asked - 1000),
+        server: A.logsSince(stack.serverSandbox.dir, marks.server),
+        client: A.logsSince(stack.clientSandbox.dir, marks.client),
+      };
+      U.log(
+        `${scriptSlug} was asked for at ${missing.asked} and the server pushed no finished execution of it within ${missing.waitedMs} ms`
+      );
+      for (const line of missing.pushed) U.log(`  pushed  ${line}`);
+      if (!missing.pushed.length) U.log('  pushed  nothing');
+      for (const line of missing.server) U.log(`  server  ${line}`);
+      for (const line of missing.client) U.log(`  client  ${line}`);
+      return { ack, missing };
     };
     if (!executionsOnSdk) {
       checks.skip('script runs', `server ${stack.server.version} does not push executions to /sdk`);
@@ -188,13 +217,13 @@ async function main() {
       checks.add(
         'script runs to Completed on the client',
         ok.exec && ok.exec.Status === 'Completed',
-        ok.exec || 'no result'
+        ok.exec || ok.missing || 'no result'
       );
       const fail = await runAndSettle('Fail_Check');
       checks.add(
         'failing script reports Failed',
         fail.exec && fail.exec.Status === 'Failed',
-        fail.exec || fail.ack
+        fail.exec || fail.missing || fail.ack
       );
 
       // The execution console (server 3.32+) streams output from clients that
@@ -255,6 +284,7 @@ async function main() {
       devtools,
       result,
       run: executionsOnSdk ? runAndSettle : null,
+      executions,
       mode: String(opts.elevation || ''),
     });
 

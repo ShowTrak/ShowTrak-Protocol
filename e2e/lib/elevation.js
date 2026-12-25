@@ -94,10 +94,12 @@ function rootOwned(dir, limit = 10) {
  * @param {object} o.checks    U.Checks
  * @param {number} o.devtools  DevTools port of the server renderer
  * @param {object} o.result    run result, for extra detail
- * @param {Function|null} o.run  async (scriptId) => { ack, exec }
+ * @param {Function|null} o.run  async (scriptId) => { ack, exec }, or
+ *   { ack, missing } when the server never said how the run ended
+ * @param {object} o.executions  lib/executions.js: every execution the server pushed
  * @param {string} [o.mode]    'direct' when the client was started in test mode
  */
-async function checkElevation({ stack, checks, devtools, result, run, mode = '' }) {
+async function checkElevation({ stack, checks, devtools, result, run, executions, mode = '' }) {
   const serverHas = U.atLeast(stack.server.version, SERVER_SINCE);
   const clientHas = U.atLeast(stack.client.version, CLIENT_SINCE);
   if (!serverHas) {
@@ -156,7 +158,9 @@ async function checkElevation({ stack, checks, devtools, result, run, mode = '' 
     return last;
   };
   const brief = (ran) =>
-    ran && ran.exec ? { Status: ran.exec.Status, Error: ran.exec.Error } : ran && ran.ack;
+    ran && ran.exec
+      ? { Status: ran.exec.Status, Error: ran.exec.Error }
+      : ran && (ran.missing || ran.ack);
 
   const entry = await listed();
   checks.add(
@@ -284,7 +288,19 @@ async function checkElevation({ stack, checks, devtools, result, run, mode = '' 
   };
   const manifest = () =>
     U.readJson(path.join(stack.serverData, 'Scripts', SCRIPT_ID, 'Script.json'), null);
+  // A changed script is deployed to the client again by the server itself, about
+  // half a second after the change, and a deployment clears every finished row
+  // from the server's list of executions. A run asked for in that half second
+  // can finish and be cleared before the server has pushed its row once (a
+  // refused run finishes the moment it is queued): the run then has no result
+  // anybody could have seen. So after a change nothing is asked for until that
+  // deployment has finished.
+  const deployed = async (since) => {
+    const row = await executions.untilDeployed(stack.uuid, since);
+    if (!row) U.log('the changed script was not deployed again within 20 s; carrying on');
+  };
 
+  let changed = Date.now();
   let err = await save(false);
   let now = await listed();
   checks.add(
@@ -292,6 +308,7 @@ async function checkElevation({ stack, checks, devtools, result, run, mode = '' 
     !err && !!now && now.elevated === false && !('Elevated' in (manifest() || { Elevated: 1 })),
     err || { listed: now && now.elevated, manifest: manifest() }
   );
+  await deployed(changed);
   // Sent as an ordinary script now, whatever the client could do.
   const plain = await runSettled((exec) => exec.Status === 'Completed');
   const plainText = await consoleOf(plain.exec);
@@ -312,6 +329,7 @@ async function checkElevation({ stack, checks, devtools, result, run, mode = '' 
     );
   }
 
+  changed = Date.now();
   err = await save(true);
   now = await listed();
   checks.add(
@@ -319,6 +337,7 @@ async function checkElevation({ stack, checks, devtools, result, run, mode = '' 
     !err && !!now && now.elevated === true && (manifest() || {}).Elevated === true,
     err || { listed: now && now.elevated, manifest: manifest() }
   );
+  await deployed(changed);
   if (said.Available) {
     // The change reaches the client (its copy of Script.json is fetched again)
     // before a run with those rights is let through.
