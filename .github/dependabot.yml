@@ -1,0 +1,12 @@
+version: 2
+
+updates:
+  # The actions the workflows here use. The build and release pipeline of the
+  # desktop apps is one of those workflows (electron-release.yml), and the apps'
+  # own weekly check does not see a workflow that lives in another repository:
+  # without this, the actions that build and publish every release would never
+  # be offered an update.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
