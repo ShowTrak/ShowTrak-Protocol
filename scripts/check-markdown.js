@@ -23,8 +23,9 @@
 //
 // It reads the files line by line rather than parsing Markdown in full. Fenced
 // code, inline code, HTML tags and HTML comments are left out; a reference or a
-// link has to be on one line to be seen (one that wraps is not reported). Code
-// that is only indented is not told from text, so a bracket in it is read as a
+// link has to be on one line to be seen (one that wraps is not reported). The
+// text of a footnote, `[^1]: text`, is read like any other text. Code that is
+// only indented is not told from text, so a bracket in it is read as a
 // reference: put the code in a fence.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -50,7 +51,8 @@ const MASKED = '';
 const BRACKETS = /\[((?:\\.|[^[\]\\])*)\]/g;
 const SECOND_BRACKETS = /\[((?:\\.|[^[\]\\])*)\]/y;
 const DEFINITION = /^ {0,3}(?:> ?)*\[((?:\\.|[^[\]\\])+)\]:\s*(.*)$/;
-const TASK_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s/;
+// A task list item, in a quote or not: `- [x] done`, `> - [ ] to do`.
+const TASK_ITEM = /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s/;
 const ATX_HEADING = /^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
 const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/;
 const HTML_ANCHOR = /<[^>]+\s(?:id|name)\s*=\s*["']?([^"'\s>]+)["']?/gi;
@@ -58,6 +60,13 @@ const HTML_ANCHOR = /<[^>]+\s(?:id|name)\s*=\s*["']?([^"'\s>]+)["']?/gi;
 // `[text](<a b.md>)`, with or without spaces before it.
 const HTML_TAG = /(?<!\]\([ \t]*)<\/?[A-Za-z][^<>]*>/g;
 const AUTOLINK = /(?<!\]\([ \t]*)<[A-Za-z][A-Za-z0-9+.-]*:[^<>\s]*>/g;
+// Inline code: backticks, and the text up to as many backticks again.
+const CODE_SPAN = /(`+)(.*?[^`])\1(?!`)/g;
+// Inline code or an HTML tag, whichever starts first: a tag inside code is
+// text. The tag may go on to the next line.
+const CODE_OR_TAG = /(`+).*?[^`]\1(?!`)|<[A-Za-z][^>]*>?/g;
+// Stands in for a piece of inline code while the text around it is read.
+const HELD_CODE = /\uE000(\d+)\uE001/g;
 // The `>` markers of a quote, as many as it is deep.
 const QUOTE_MARKERS = /^(?: {0,3}> ?)+/;
 // A character reference, `&amp;` or `&#233;`. Inline code and an escape are
@@ -112,7 +121,7 @@ function readLines(text) {
     });
   const prose = lines.map((line) =>
     line
-      .replace(/(`+)(.*?[^`])\1(?!`)/g, (span) => span.replace(/[[\]\\]/g, MASKED))
+      .replace(CODE_SPAN, (span) => span.replace(/[[\]\\]/g, MASKED))
       .replace(AUTOLINK, blank)
       .replace(HTML_TAG, blank)
   );
@@ -132,7 +141,11 @@ function decodeReferences(text) {
 
 /** The text of a heading as it is read: no emphasis, code, link or HTML syntax. */
 function headingText(source) {
+  // Inline code is read as it is written: `<button>` in it is text, not a
+  // tag. It is taken out while the rest is read and put back at the end.
+  const code = [];
   const text = source
+    .replace(CODE_SPAN, (_span, _ticks, inside) => `\uE000${code.push(inside) - 1}\uE001`)
     .replace(HTML_TAG, '')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
@@ -140,6 +153,7 @@ function headingText(source) {
   return decodeReferences(text)
     .replace(/[`*~[\]]/g, '')
     .replace(/\\(.)/g, '$1')
+    .replace(HELD_CODE, (_whole, index) => code[Number(index)])
     .trim();
 }
 
@@ -179,7 +193,11 @@ function collectAnchors(lines) {
       const above = unquote(lines[index - 1]);
       if (above.depth === depth && above.text.trim() !== '') addHeading(above.text);
     }
-    for (const match of line.matchAll(HTML_ANCHOR)) anchors.add(match[1].toLowerCase());
+    // An id or a name in an HTML tag. One in inline code makes no anchor.
+    for (const [span] of line.matchAll(CODE_OR_TAG)) {
+      if (span.startsWith('`')) continue;
+      for (const match of span.matchAll(HTML_ANCHOR)) anchors.add(match[1].toLowerCase());
+    }
   });
   return anchors;
 }
@@ -347,6 +365,7 @@ function checkMarkdown(text) {
 
     // A definition is read from the line as written: its address may be in
     // angle brackets, which `prose` has blanked.
+    let body = line;
     const definition = DEFINITION.exec(lines[index]);
     if (definition) {
       const [, text, rest] = definition;
@@ -358,17 +377,23 @@ function checkMarkdown(text) {
         return;
       }
       definitions.set(label, { line: lineNumber, column, text, used: false });
-      const address = linkAddress(rest);
-      // The address may be on the next line; a footnote has text, not an address.
-      const continues = rest.trim() === '' && (lines[index + 1] ?? '').trim() !== '';
-      if ((address === '' || address === '#') && !continues && !label.startsWith('^')) {
-        report(column, `Definition '${text}' has no address.`);
+      if (!label.startsWith('^')) {
+        const address = linkAddress(rest);
+        // The address may be on the next line.
+        const continues = rest.trim() === '' && (lines[index + 1] ?? '').trim() !== '';
+        if ((address === '' || address === '#') && !continues) {
+          report(column, `Definition '${text}' has no address.`);
+        }
+        fragment(column, address);
+        return;
       }
-      fragment(column, address);
-      return;
+      // A footnote has text where a definition has its address. The text is
+      // read like any other, without the label in front of it.
+      const start = lines[index].length - rest.length;
+      body = ' '.repeat(start) + line.slice(start);
     }
 
-    const scanned = scanInlineLinks(line, (column, address) => {
+    const scanned = scanInlineLinks(body, (column, address) => {
       if (address === '' || address === '#') report(column, 'Link has no address.');
       fragment(column, address);
     });

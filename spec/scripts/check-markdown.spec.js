@@ -198,6 +198,10 @@ test('heading anchors are GitHub’s', () => {
     ['## The `&amp;` entity', 'the-amp-entity'],
     ['## A \\&amp; B', 'a-amp-b'],
     ['## Press (<kbd>X</kbd>) now', 'press-x-now'],
+    // Inline code is read as it is written: a tag in it is text.
+    ['## The `<button>` element', 'the-button-element'],
+    ['## Use `<a id="x">` here', 'use-a-idx-here'],
+    ['## `<b>` beside <b>bold</b>', 'b-beside-bold'],
     ['###### Deep', 'deep'],
     ['Setext Title\n============', 'setext-title'],
     ['Setext Section\n--------------', 'setext-section'],
@@ -213,6 +217,9 @@ test('heading anchors are GitHub’s', () => {
   assert.deepEqual(check('## Café menu\n\n[a](#caf%C3%A9-menu)\n'), []);
   assert.deepEqual(check('## Coffee &amp; Tea\n\n[a](#coffee-amp-tea)\n'), [
     `3:4 ${NO_ANCHOR('coffee-amp-tea')}`,
+  ]);
+  assert.deepEqual(check('## The `<button>` element\n\n[a](#the--element)\n'), [
+    `3:4 ${NO_ANCHOR('the--element')}`,
   ]);
   assert.equal(slugify('Hello, World! (v2.0)'), 'hello-world-v20');
 });
@@ -234,6 +241,15 @@ test('an HTML anchor is a place to link to', () => {
   assert.deepEqual(check('<a id="install"></a>\n\n[a](#install)\n'), []);
   assert.deepEqual(check('<a name="Install"></a>\n\n[a](#install)\n'), []);
   assert.deepEqual(check('<h2 id="custom">Title</h2>\n\n[a](#custom)\n'), []);
+  // A tag that goes on to the next line counts as well.
+  assert.deepEqual(check('<a id="install"\n   href="#top">up</a>\n\n[a](#install)\n'), []);
+  // In inline code a tag is text: it makes no anchor.
+  assert.deepEqual(check('`<a id="install"></a>`\n\n[a](#install)\n'), [
+    `3:4 ${NO_ANCHOR('install')}`,
+  ]);
+  assert.deepEqual(check('`<a id="one">` and <a id="two"></a>\n\n[a](#two) [b](#one)\n'), [
+    `3:14 ${NO_ANCHOR('one')}`,
+  ]);
 });
 
 test('a heading inside a quote is a place to link to', () => {
@@ -279,6 +295,30 @@ test('a task list’s checkboxes are not references', () => {
   assert.deepEqual(check('- [ ] to do\n- [x] done\n* [X] done\n1. [ ] numbered\n'), []);
   // Elsewhere on the line they are brackets like any other.
   assert.deepEqual(check('- item [x]\n'), [`1:8 ${NOT_FOUND('x')}`]);
+  // In a quote, however deep, a checkbox is a checkbox still.
+  assert.deepEqual(check('> - [x] done\n> - [ ] to do\n>> 1. [X] deep\n> > * [ ] spaced\n'), []);
+  assert.deepEqual(check('> - item [x]\n'), [`1:10 ${NOT_FOUND('x')}`]);
+  assert.deepEqual(check('> [x] not a list item\n'), [`1:3 ${NOT_FOUND('x')}`]);
+});
+
+test('the text of a footnote is read like any other text', () => {
+  const Use = 'Text.[^1]\n\n';
+  assert.deepEqual(
+    check(`${Use}[^1]: See [the docs](https://e.com) and [more][m].\n\n[m]: https://e.org\n`),
+    []
+  );
+  assert.deepEqual(check(`${Use}[^1]: See [docs][missing].\n`), [`3:11 ${NOT_FOUND('missing')}`]);
+  assert.deepEqual(check(`${Use}[^1]: See [there](#nowhere) or [here]().\n`), [
+    `3:18 ${NO_ANCHOR('nowhere')}`,
+    '3:38 Link has no address.',
+  ]);
+  assert.deepEqual(check(`## Notes\n\n${Use}[^1]: Back to [the notes](#notes).\n`), []);
+  // Its first word is text, not an address.
+  assert.deepEqual(check(`${Use}[^1]: #1 in the list.\n`), []);
+  // The label in front is the definition itself, not a use of it.
+  assert.deepEqual(check('[^1]: Never referred to.\n'), ["1:1 Definition '^1' is never used."]);
+  // Code in it is code.
+  assert.deepEqual(check(`${Use}[^1]: Use \`arr[0]\` there.\n`), []);
 });
 
 test('references are found in lists, tables and quotes', () => {
