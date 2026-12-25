@@ -38,11 +38,22 @@ test('a test file is told where its results go, and not that node --test started
   );
   assert.equal(Env.SHOWTRAK_TEST_RESULTS, '/r.jsonl');
   assert.equal(Env.SHOWTRAK_TEST_LINGER_MS, '30000');
+  // No temp folder was named: the one of the run is left as it is.
+  assert.equal('TMPDIR' in Env, false);
   assert.equal(Env.HOME, '/s');
   assert.equal(Env.PATH, '/bin');
   assert.equal('NODE_TEST_CONTEXT' in Env, false);
   assert.equal('NODE_TEST_WORKER_ID' in Env, false);
   assert.equal('FORCE_COLOR' in Env, false);
+});
+
+test('a test file is given its own temp folder under every name a platform reads', () => {
+  const Env = Isolated.fileEnv(
+    '/s',
+    { resultsPath: '/r', temp: '/s-tmp' },
+    { TMPDIR: '/tmp', TEMP: 'C:\\Temp', PATH: '/bin' }
+  );
+  assert.deepEqual([Env.TMPDIR, Env.TEMP, Env.TMP], ['/s-tmp', '/s-tmp', '/s-tmp']);
 });
 
 test('a test file prints in colour when the run does, unless the caller decided', () => {
@@ -418,7 +429,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const Name = path.basename(__filename);
-const Note = (What) => fs.appendFileSync(process.env.SPEC_LOG, JSON.stringify({ Name, What, At: Date.now(), Home: os.homedir() }) + '\\n');
+const Note = (What) => fs.appendFileSync(process.env.SPEC_LOG, JSON.stringify({ Name, What, At: Date.now(), Home: os.homedir(), Temp: os.tmpdir() }) + '\\n');
+// Left behind on purpose, as tests do.
+fs.mkdtempSync(path.join(os.tmpdir(), 'left-behind-'));
 Note('start');
 test('takes a moment', async () => {
   await new Promise((Done) => setTimeout(Done, Number(process.env.SPEC_MS || 300)));
@@ -453,13 +466,13 @@ function runApp(root, args = [], env = {}) {
   return { code: Result.status, out: `${Result.stdout}${Result.stderr}` };
 }
 
-/** What the TIMED files of a run noted: { name: { start, end, home } }. */
+/** What the TIMED files of a run noted: { name: { start, end, home, temp } }. */
 function notes(root) {
   const Seen = {};
   for (const Line of fs.readFileSync(path.join(root, 'spec.log'), 'utf8').split('\n')) {
     if (!Line) continue;
-    const { Name, What, At, Home } = JSON.parse(Line);
-    Seen[Name] = { ...Seen[Name], [What]: At, home: Home };
+    const { Name, What, At, Home, Temp } = JSON.parse(Line);
+    Seen[Name] = { ...Seen[Name], [What]: At, home: Home, temp: Temp };
   }
   return Seen;
 }
@@ -541,9 +554,14 @@ test('a suite runs file by file, each in a home of its own, and the totals add u
   const Seen = notes(root);
   assert.match(Seen['a.test.js'].home, /showtrak-isolated-/);
   assert.notEqual(Seen['a.test.js'].home, Seen['b.test.js'].home);
-  // The homes are gone with the run.
+  // So is the temp folder, and what a file left in it.
+  assert.match(Seen['a.test.js'].temp, /showtrak-isolated-/);
+  assert.notEqual(Seen['a.test.js'].temp, Seen['b.test.js'].temp);
+  assert.notEqual(Seen['a.test.js'].temp, Seen['a.test.js'].home);
+  // The homes are gone with the run, and the temp folders with what was left in them.
   assert.equal(fs.existsSync(Seen['a.test.js'].home), false);
-  assert.equal(fs.existsSync(path.dirname(Seen['a.test.js'].home)), false);
+  assert.equal(fs.existsSync(Seen['a.test.js'].temp), false);
+  assert.equal(fs.existsSync(path.dirname(path.dirname(Seen['a.test.js'].home))), false);
 });
 
 test('a failed test fails the run, and is shown again at the end with its error', (t) => {

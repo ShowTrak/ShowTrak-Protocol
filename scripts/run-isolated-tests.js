@@ -12,16 +12,22 @@
 //
 // What it guarantees, and why it does not simply call `node --test`:
 //
-// 1. An empty home for every test file. The apps' managers open their sqlite
-//    database on first use (several of the Server's when their module is first
-//    loaded). Run against a developer's real app-data directory, a test that
-//    forgot to stub or inject such a manager passes in milliseconds against
-//    (and migrates) the real working database. CI has no such database, and the
-//    same test hangs or sees something else, which is how a green local run has
-//    more than once shipped a red pipeline. So HOME (and the Windows/XDG
-//    equivalents) point at an empty directory. Each test file gets a directory
-//    of its own, so two files running at the same moment never share an app
-//    database, and nothing one file leaves behind can change what another sees.
+// 1. An empty home and an empty temp folder for every test file. The apps'
+//    managers open their sqlite database on first use (several of the Server's
+//    when their module is first loaded). Run against a developer's real
+//    app-data directory, a test that forgot to stub or inject such a manager
+//    passes in milliseconds against (and migrates) the real working database.
+//    CI has no such database, and the same test hangs or sees something else,
+//    which is how a green local run has more than once shipped a red pipeline.
+//    So HOME (and the Windows/XDG equivalents) point at an empty directory.
+//    Each test file gets a directory of its own, so two files running at the
+//    same moment never share an app database, and nothing one file leaves
+//    behind can change what another sees. The temp folder is the file's own
+//    for the same reason, and because it is deleted when the file has ended:
+//    what tests leave in the system's temp folder otherwise stays there, run
+//    after run (the Server's suite left 179 folders on every run, 60 MB on a
+//    Mac and 139 MB on Linux; on a machine whose /tmp is held in memory with a
+//    quota that filled it up in a day, and from then on every run failed).
 //
 // 2. No result is lost without the run failing. The suite used to run under
 //    `node --test --test-force-exit`. With that flag node ends a test file's
@@ -139,18 +145,21 @@ function isolatedEnv(sandbox, env = process.env) {
 }
 
 /**
- * isolatedEnv, plus what scripts/lib/results-recorder.js needs: where to write
- * the file's results, and how long its process may stay after its last test.
- * Without node's marks of a process started by `node --test`: when this script
- * is itself run by a test (the kit's own specs do), a test file that inherited
+ * isolatedEnv, plus the file's own temp folder when `temp` names one, plus
+ * what scripts/lib/results-recorder.js needs: where to write the file's
+ * results, and how long its process may stay after its last test. Without
+ * node's marks of a process started by `node --test`: when this script is
+ * itself run by a test (the kit's own specs do), a test file that inherited
  * them would report to a runner that is not there, in a format only it reads.
  */
-function fileEnv(sandbox, { resultsPath, lingerMs = 0, colour = false }, env = process.env) {
+function fileEnv(sandbox, { resultsPath, temp, lingerMs = 0, colour = false }, env = process.env) {
   const rest = { ...env };
   delete rest.NODE_TEST_CONTEXT;
   delete rest.NODE_TEST_WORKER_ID;
   return {
     ...isolatedEnv(sandbox, rest),
+    // os.tmpdir() reads TMPDIR, and on Windows TEMP and then TMP.
+    ...(temp ? { TMPDIR: temp, TEMP: temp, TMP: temp } : {}),
     SHOWTRAK_TEST_RESULTS: resultsPath,
     SHOWTRAK_TEST_LINGER_MS: String(lingerMs),
     ...(colour && rest.FORCE_COLOR === undefined ? { FORCE_COLOR: '1' } : {}),
@@ -646,10 +655,15 @@ function runSuite(plan, settings) {
 
     function start(file) {
       const id = ++serial;
-      const sandbox = path.join(runFolder, `home-${id}`);
-      const outputPath = path.join(runFolder, `output-${id}.txt`);
-      const resultsPath = path.join(runFolder, `results-${id}.jsonl`);
-      fs.mkdirSync(sandbox);
+      // Everything of this file in one folder: its home, its temp folder, what
+      // it printed and what it reported.
+      const folder = path.join(runFolder, String(id));
+      const sandbox = path.join(folder, 'home');
+      const temp = path.join(folder, 'tmp');
+      const outputPath = path.join(folder, 'output.txt');
+      const resultsPath = path.join(folder, 'results.jsonl');
+      fs.mkdirSync(sandbox, { recursive: true });
+      fs.mkdirSync(temp);
       const began = Date.now();
       const entry = { file, resultsPath, stopped: null, error: null, child: null, timer: null };
       const group = plan.groupOf.get(file);
@@ -678,7 +692,7 @@ function runSuite(plan, settings) {
           output,
           ...readResults(resultsPath),
         });
-        removeFolder(sandbox);
+        removeFolder(folder);
         next();
       }
 
@@ -690,7 +704,7 @@ function runSuite(plan, settings) {
       try {
         entry.child = spawn(process.execPath, [...args, file], {
           cwd,
-          env: fileEnv(sandbox, { resultsPath, lingerMs, colour }),
+          env: fileEnv(sandbox, { resultsPath, temp, lingerMs, colour }),
           stdio: live ? ['pipe', 'inherit', 'inherit'] : ['pipe', output, output],
           // A process group of its own, so that at a deadline everything the
           // file started can be stopped with it. Windows has taskkill /T for
