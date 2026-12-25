@@ -27,12 +27,14 @@
 //   npm run publish -- --yes        # no confirmation prompt (for automation)
 //   npm run publish -- --variant=unsigned
 //   npm run publish -- --no-watch   # dispatch and return immediately
-//   npm run publish -- --republish  # rebuild a version that is already published
 //
 // Bumping the version is deliberately NOT part of this. `npm version <x.y.z>`
 // already writes package.json + the lock file, and the release commit is its
 // own step; this script refuses to run against a version that is already
-// published rather than quietly re-cutting it.
+// published rather than quietly re-cutting it. There is no way round that: a
+// published release is never rebuilt (the workflow refuses it too, and GitHub
+// locks a published release's files where immutable releases are on). What
+// replaces a release is the next version number.
 const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -86,7 +88,6 @@ function parseArgs(argv) {
     yes: false,
     watch: true,
     allowDirty: false,
-    republish: false,
   };
 
   for (const arg of argv) {
@@ -94,7 +95,6 @@ function parseArgs(argv) {
     else if (arg === '--yes' || arg === '-y') options.yes = true;
     else if (arg === '--no-watch') options.watch = false;
     else if (arg === '--allow-dirty') options.allowDirty = true;
-    else if (arg === '--republish') options.republish = true;
     else if (arg.startsWith('--variant=')) options.variant = arg.slice('--variant='.length);
     else
       fail(
@@ -210,11 +210,14 @@ function readWorkflow() {
   }
 }
 
-// Whether the workflow declares a workflow_dispatch input of this name. GitHub
-// refuses a dispatch that names an input the workflow does not have, and an
-// app whose workflow is older than this script does not have `republish`.
-function workflowHasInput(workflowText, name) {
-  return new RegExp(`^ {6}${name}:\\s*$`, 'm').test(String(workflowText || ''));
+// Whether the workflow's CI gate gives a failed CI run a second try before it
+// refuses the commit. The shared release workflow's gate does, so an app whose
+// workflow calls it (ShowTrak-Protocol's electron-release.yml) has it. So does
+// an app's own full copy of the workflow once it calls `gh run rerun`; an older
+// copy does not.
+function gateRetriesFailedCi(workflowText) {
+  const text = String(workflowText || '');
+  return /\/\.github\/workflows\/electron-release\.yml@/.test(text) || /gh run rerun/.test(text);
 }
 
 // Where the CI runs of a commit leave a release:
@@ -248,8 +251,7 @@ function readCiState(repo, sha, workflowText) {
   } catch {
     fail('Could not read the CI status of this commit.', listed.out);
   }
-  // A gate that re-runs a failed CI run calls `gh run rerun`; an older one does not.
-  const verdict = ciVerdict(runs, /gh run rerun/.test(String(workflowText || '')));
+  const verdict = ciVerdict(runs, gateRetriesFailedCi(workflowText));
   if (verdict === 'failed') {
     fail(
       `CI did not pass on ${sha.slice(0, 7)}; the build would refuse it.`,
@@ -449,10 +451,10 @@ async function release(argv) {
   const ciState = readCiState(repo, run('git', ['rev-parse', 'HEAD']), workflowText);
 
   const existing = readReleaseState(repo, tag);
-  if (existing && !existing.isDraft && !options.republish) {
+  if (existing && !existing.isDraft) {
     fail(
       `${tag} is already published.`,
-      `Bump the version first (npm version <x.y.z> && git push), or pass --republish to rebuild ${tag} in place.`
+      'A published release is never rebuilt. Bump the version first (npm version <x.y.z> && git push).'
     );
   }
 
@@ -472,14 +474,9 @@ async function release(argv) {
     }`
   );
   if (existing) {
-    // Stated exactly, because this is the line somebody reads before agreeing
-    // to it: rebuilding a live release is a different act from updating a draft
-    // nobody has seen.
-    console.log(
-      existing.isDraft
-        ? `    note        ${tag} already exists as a draft and will be updated`
-        : `    note        ${tag} is ALREADY PUBLISHED and will be rebuilt in place`
-    );
+    // Only ever a draft here (a published version was refused above): said
+    // because this is the line somebody reads before agreeing to it.
+    console.log(`    note        ${tag} already exists as a draft and will be updated`);
   }
   if (options.mode === 'publish') {
     console.log('');
@@ -503,12 +500,6 @@ async function release(argv) {
   }
 
   const dispatchedAt = Date.now();
-  // A workflow with a `republish` input refuses to rebuild a published version
-  // unless it is set, so --republish has to reach it.
-  const republishInput =
-    options.republish && workflowHasInput(workflowText, 'republish')
-      ? ['-f', 'republish=true']
-      : [];
   const dispatch = tryRun('gh', [
     'workflow',
     'run',
@@ -521,7 +512,6 @@ async function release(argv) {
     `macos_variant=${options.variant}`,
     '-f',
     `release=${options.mode}`,
-    ...republishInput,
   ]);
   if (!dispatch.ok) fail('Failed to dispatch the workflow.', dispatch.out);
   console.log('  Dispatched.');
@@ -589,7 +579,7 @@ module.exports = {
   main,
   parseArgs,
   repoFromRemoteUrl,
-  workflowHasInput,
+  gateRetriesFailedCi,
   ciVerdict,
   onlyNeverStarted,
   watchRun,
