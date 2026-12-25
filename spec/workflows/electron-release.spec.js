@@ -328,6 +328,7 @@ test('a hung build or release is ended in minutes, not after six hours', () => {
   assert.equal(Limit('make'), 30);
   assert.equal(Limit('release'), 15);
   assert.equal(Limit('preflight'), 5);
+  assert.equal(Limit('release-meta'), 5);
   // The gate has to outlast a CI run that fails and runs again, and its script
   // must give up, with its message, before the job is killed.
   const Deadline = Number(/deadline=\$\(\(SECONDS \+ (\d+) \* 60\)\)/.exec(Job('ci-gate'))[1]);

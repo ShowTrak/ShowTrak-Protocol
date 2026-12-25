@@ -360,6 +360,9 @@ jobs:
   release-meta:
     needs: [ci-gate, preflight]
     runs-on: ubuntu-latest
+    # It reads two files and takes under half a minute, so this only ever ends
+    # one that hangs.
+    timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
