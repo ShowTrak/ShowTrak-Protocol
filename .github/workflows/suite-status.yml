@@ -10,6 +10,10 @@ name: Suite status
 # this workflow's own result: a red suite must not also mean a failure email
 # from here every hour. If the check itself cannot run, nothing is published
 # and the date on the ci-status branch stops moving, which is the sign.
+#
+# "Every hour" is what is asked for. GitHub starts scheduled runs late when it
+# is busy, here by hours at times, so the page can be older than an hour
+# without anything being wrong. workflow_dispatch gives a current answer.
 
 on:
   schedule:

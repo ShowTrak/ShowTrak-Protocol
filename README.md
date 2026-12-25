@@ -375,6 +375,13 @@ It reports and never fails, so a red suite does not also send an email every
 hour. Run from a checkout, the same script covers the private repositories your
 `gh` login can see as well: `node .github/scripts/suite-status.js`.
 
+GitHub starts scheduled workflows late when it is busy, and here that has meant
+hours, not minutes: the nightly end-to-end run is set for 03:17 UTC and has
+started anywhere from one to twenty hours after it. The page says when it was
+last checked. For an answer that is current, run the script, or start the
+workflow by hand (`gh workflow run suite-status.yml`) and read the page a
+minute later.
+
 ## Part of ShowTrak
 
 | App                                                           | What it does                                                                |
