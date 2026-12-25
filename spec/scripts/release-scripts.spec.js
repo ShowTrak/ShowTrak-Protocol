@@ -4,6 +4,8 @@
 // node --test and Electron, and is exercised by using it.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const Publish = require('../../scripts/publish-release');
@@ -65,6 +67,186 @@ test('publish finds owner/repo in https and ssh GitHub remotes', () => {
   }
   assert.equal(Publish.repoFromRemoteUrl('https://gitlab.com/ShowTrak/ShowTrakServer.git'), null);
   assert.equal(Publish.repoFromRemoteUrl(''), null);
+});
+
+test('publish passes republish on only when the workflow has that input', () => {
+  const Workflow = [
+    'on:',
+    '  workflow_dispatch:',
+    '    inputs:',
+    '      release:',
+    '        type: choice',
+    '      republish:',
+    '        # republish: is explained here',
+    '        type: boolean',
+    'jobs:',
+    '  release:',
+    '    env:',
+    '      REPUBLISH: ${{ inputs.republish }}',
+  ].join('\n');
+  assert.equal(Publish.workflowHasInput(Workflow, 'republish'), true);
+  assert.equal(Publish.workflowHasInput(Workflow, 'release'), true);
+  // An older workflow: the word appears, the input does not.
+  const Older = Workflow.replace('      republish:\n', '');
+  assert.equal(Publish.workflowHasInput(Older, 'republish'), false);
+  assert.equal(Publish.workflowHasInput('', 'republish'), false);
+});
+
+test('publish reads the CI runs of a commit the way the release gate does', () => {
+  const Run = (status, conclusion, attempt = 1) => ({ status, conclusion, attempt });
+  const Verdict = (Runs, GateRetries = true) => Publish.ciVerdict(Runs, GateRetries);
+  assert.equal(Verdict([]), 'running');
+  assert.equal(Verdict([Run('in_progress', null)]), 'running');
+  assert.equal(Verdict([Run('completed', 'success')]), 'passed');
+  assert.equal(Verdict([Run('completed', 'failure'), Run('completed', 'success')]), 'passed');
+  // Red once: the gate runs the failed jobs again, so the release may go ahead.
+  assert.equal(Verdict([Run('completed', 'failure')]), 'retry');
+  assert.equal(Verdict([Run('completed', 'cancelled')]), 'retry');
+  // Red after its second attempt: the gate refuses, and so does the script.
+  assert.equal(Verdict([Run('completed', 'failure', 2)]), 'failed');
+  // A workflow whose gate does not re-run anything refuses the first failure.
+  assert.equal(Verdict([Run('completed', 'failure')], false), 'failed');
+});
+
+test('publish tells a run that never got a runner from one that failed', () => {
+  const NeverStarted = { conclusion: 'cancelled', steps: 0, runner: '' };
+  const Failed = { conclusion: 'failure', steps: 9, runner: 'GitHub Actions 12' };
+  const CancelledByHand = { conclusion: 'cancelled', steps: 4, runner: 'GitHub Actions 12' };
+  const Passed = { conclusion: 'success', steps: 9, runner: 'GitHub Actions 12' };
+  const Skipped = { conclusion: 'skipped', steps: 0, runner: '' };
+  assert.equal(Publish.onlyNeverStarted([Passed, NeverStarted, Skipped]), true);
+  assert.equal(Publish.onlyNeverStarted([Passed, NeverStarted, Failed]), false);
+  assert.equal(Publish.onlyNeverStarted([Passed, CancelledByHand]), false);
+  assert.equal(Publish.onlyNeverStarted([Passed, Skipped]), false);
+  assert.equal(Publish.onlyNeverStarted([]), false);
+});
+
+// watchRun drives `gh`, so it is run against a stand-in: a script named gh,
+// first on the PATH, that answers from files. watch holds the exit status of
+// each `gh run watch` in turn, run what GitHub says about the run each time it
+// is asked (the last line repeats), jobs the jobs of its first attempt.
+function fakeGh(t, { watch, run, jobs = [] }) {
+  const Dir = fs.mkdtempSync(path.join(os.tmpdir(), 'st-fake-gh-'));
+  t.after(() => fs.rmSync(Dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(Dir, 'watch'), `${watch.join('\n')}\n`);
+  fs.writeFileSync(path.join(Dir, 'run'), `${run.map((R) => JSON.stringify(R)).join('\n')}\n`);
+  fs.writeFileSync(path.join(Dir, 'jobs'), JSON.stringify(jobs));
+  fs.writeFileSync(path.join(Dir, 'calls'), '');
+  fs.writeFileSync(
+    path.join(Dir, 'gh'),
+    [
+      '#!/bin/bash',
+      'here=$(dirname "$0")',
+      'echo "$1 $2" >> "$here/calls"',
+      'next() { line=$(head -n 1 "$here/$1"); [ "$(wc -l < "$here/$1")" -gt 1 ] && sed -i.bak 1d "$here/$1"; echo "$line"; }',
+      'if [ "$1 $2" = "run watch" ]; then exit "$(next watch)"; fi',
+      'case "$2" in */jobs*) cat "$here/jobs" ;; *) next run ;; esac',
+    ].join('\n'),
+    { mode: 0o755 }
+  );
+  const Before = process.env.PATH;
+  process.env.PATH = `${Dir}${path.delimiter}${Before}`;
+  t.after(() => {
+    process.env.PATH = Before;
+  });
+  t.mock.method(console, 'log', () => {});
+  return () => fs.readFileSync(path.join(Dir, 'calls'), 'utf8').trim().split('\n');
+}
+const FAST = { lookupMs: 5, rerunPollMs: 5, rerunWaitMs: 400, restartsUnstarted: true };
+const POSIX = process.platform === 'win32' ? { skip: 'the stand-in gh is a shell script' } : {};
+
+test('publish: a watch that ends cleanly is a build that passed', POSIX, async (t) => {
+  const Calls = fakeGh(t, { watch: [0], run: [] });
+  assert.equal(await Publish.watchRun('o/r', 7, FAST), 'passed');
+  assert.deepEqual(Calls(), ['run watch']);
+});
+
+test(
+  'publish: a watch cut off while the run is still going is taken up again',
+  POSIX,
+  async (t) => {
+    const Calls = fakeGh(t, {
+      watch: [1, 1, 0],
+      run: [{ status: 'in_progress', conclusion: null, attempt: 1 }],
+    });
+    assert.equal(await Publish.watchRun('o/r', 7, FAST), 'passed');
+    assert.equal(Calls().filter((C) => C === 'run watch').length, 3);
+  }
+);
+
+test(
+  'publish: a watch that failed on a run that passed is a build that passed',
+  POSIX,
+  async (t) => {
+    fakeGh(t, { watch: [1], run: [{ status: 'completed', conclusion: 'success', attempt: 1 }] });
+    assert.equal(await Publish.watchRun('o/r', 7, FAST), 'passed');
+  }
+);
+
+test('publish: a run in which a job really failed is a failed build, at once', POSIX, async (t) => {
+  const Calls = fakeGh(t, {
+    watch: [1],
+    run: [{ status: 'completed', conclusion: 'failure', attempt: 1 }],
+    jobs: [{ conclusion: 'failure', steps: 9, runner: 'GitHub Actions 12' }],
+  });
+  assert.equal(await Publish.watchRun('o/r', 7, FAST), 'failed');
+  assert.equal(Calls().filter((C) => C === 'run watch').length, 1);
+});
+
+test(
+  'publish: a run whose jobs never got a runner is waited for and watched again',
+  POSIX,
+  async (t) => {
+    const Calls = fakeGh(t, {
+      watch: [1, 0],
+      run: [
+        { status: 'completed', conclusion: 'failure', attempt: 1 },
+        { status: 'completed', conclusion: 'failure', attempt: 1 },
+        { status: 'queued', conclusion: null, attempt: 2 },
+      ],
+      jobs: [
+        { conclusion: 'success', steps: 9, runner: 'GitHub Actions 12' },
+        { conclusion: 'cancelled', steps: 0, runner: '' },
+      ],
+    });
+    assert.equal(await Publish.watchRun('o/r', 7, FAST), 'passed');
+    assert.equal(Calls().filter((C) => C === 'run watch').length, 2);
+  }
+);
+
+test('publish: if nothing starts those jobs again, the build failed', POSIX, async (t) => {
+  fakeGh(t, {
+    watch: [1],
+    run: [{ status: 'completed', conclusion: 'failure', attempt: 1 }],
+    jobs: [{ conclusion: 'cancelled', steps: 0, runner: '' }],
+  });
+  assert.equal(await Publish.watchRun('o/r', 7, FAST), 'failed');
+});
+
+test('publish: an app that does not restart such runs is not waited for', POSIX, async (t) => {
+  const Calls = fakeGh(t, {
+    watch: [1],
+    run: [{ status: 'completed', conclusion: 'failure', attempt: 1 }],
+    jobs: [{ conclusion: 'cancelled', steps: 0, runner: '' }],
+  });
+  const Started = Date.now();
+  assert.equal(await Publish.watchRun('o/r', 7, { ...FAST, restartsUnstarted: false }), 'failed');
+  assert.ok(Date.now() - Started < FAST.rerunWaitMs, 'it waited for a restart nobody does');
+  assert.deepEqual(Calls(), ['run watch', 'api repos/o/r/actions/runs/7']);
+});
+
+test('publish: a second failure is not waited for again', POSIX, async (t) => {
+  const Calls = fakeGh(t, {
+    watch: [1, 1],
+    run: [
+      { status: 'completed', conclusion: 'failure', attempt: 1 },
+      { status: 'in_progress', conclusion: null, attempt: 2 },
+      { status: 'completed', conclusion: 'failure', attempt: 2 },
+    ],
+    jobs: [{ conclusion: 'cancelled', steps: 0, runner: '' }],
+  });
+  assert.equal(await Publish.watchRun('o/r', 7, FAST), 'failed');
+  assert.equal(Calls().filter((C) => C === 'run watch').length, 2);
 });
 
 // --- run-isolated-tests -------------------------------------------------------

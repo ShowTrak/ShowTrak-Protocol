@@ -27,12 +27,14 @@
 //   npm run publish -- --yes        # no confirmation prompt (for automation)
 //   npm run publish -- --variant=unsigned
 //   npm run publish -- --no-watch   # dispatch and return immediately
+//   npm run publish -- --republish  # rebuild a version that is already published
 //
 // Bumping the version is deliberately NOT part of this. `npm version <x.y.z>`
 // already writes package.json + the lock file, and the release commit is its
 // own step; this script refuses to run against a version that is already
 // published rather than quietly re-cutting it.
 const { execFileSync, spawnSync } = require('node:child_process');
+const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
 
@@ -45,6 +47,12 @@ const VARIANTS = ['unsigned', 'signed', 'signed-notarized'];
 // only bounds the watching, never the release.
 const RUN_LOOKUP_TIMEOUT_MS = 60_000;
 const RUN_LOOKUP_INTERVAL_MS = 2_000;
+// How long to wait for GitHub to start again a run whose jobs never got a
+// runner (the app's rerun-unstarted workflow does it, a minute or so after the
+// run ends), and how often a watch that keeps being cut off is taken up again.
+const RERUN_WAIT_MS = 5 * 60_000;
+const RERUN_POLL_MS = 10_000;
+const MAX_WATCH_INTERRUPTIONS = 20;
 
 function run(command, args, options = {}) {
   return execFileSync(command, args, {
@@ -192,16 +200,46 @@ function checkSubmodulesArePushed() {
   }
 }
 
+// The app's release workflow, as text (it is ours and small; nothing here needs
+// a YAML parser). Empty when the file is not there.
+function readWorkflow() {
+  try {
+    return fs.readFileSync(path.join(ROOT, '.github', 'workflows', WORKFLOW_FILE), 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+// Whether the workflow declares a workflow_dispatch input of this name. GitHub
+// refuses a dispatch that names an input the workflow does not have, and an
+// app whose workflow is older than this script does not have `republish`.
+function workflowHasInput(workflowText, name) {
+  return new RegExp(`^ {6}${name}:\\s*$`, 'm').test(String(workflowText || ''));
+}
+
+// Where the CI runs of a commit leave a release:
+//   passed   one of them succeeded
+//   running  none yet, or one is still going: the build waits for it
+//   retry    all finished and none passed, but one is still on its first
+//            attempt and the workflow's gate runs its failed jobs once more
+//            before it refuses the commit
+//   failed   the build would refuse it
+function ciVerdict(runs, gateRetries) {
+  if (runs.some((r) => r.conclusion === 'success')) return 'passed';
+  if (!runs.length || runs.some((r) => r.status !== 'completed')) return 'running';
+  return gateRetries && runs.some((r) => r.attempt === 1) ? 'retry' : 'failed';
+}
+
 // The Build workflow refuses to run past its ci-gate job unless CI passed on the
 // same commit, so this is the early, local answer to the same question: a red
 // commit fails here in a second instead of after a dispatch, and a commit whose
 // CI is still running is flagged so the wait at the start of the run makes sense.
-function readCiState(repo, sha) {
+function readCiState(repo, sha, workflowText) {
   const listed = tryRun('gh', [
     'api',
     `repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${sha}&per_page=50`,
     '--jq',
-    '[.workflow_runs[] | {status, conclusion, url: .html_url}]',
+    '[.workflow_runs[] | {status, conclusion, attempt: .run_attempt, url: .html_url}]',
   ]);
   if (!listed.ok) fail('Could not read the CI status of this commit.', listed.out);
   let runs = [];
@@ -210,12 +248,15 @@ function readCiState(repo, sha) {
   } catch {
     fail('Could not read the CI status of this commit.', listed.out);
   }
-  if (runs.some((r) => r.conclusion === 'success')) return 'passed';
-  if (!runs.length || runs.some((r) => r.status !== 'completed')) return 'running';
-  fail(
-    `CI did not pass on ${sha.slice(0, 7)}; the build would refuse it.`,
-    runs.map((r) => `${r.conclusion}  ${r.url}`).join('\n')
-  );
+  // A gate that re-runs a failed CI run calls `gh run rerun`; an older one does not.
+  const verdict = ciVerdict(runs, /gh run rerun/.test(String(workflowText || '')));
+  if (verdict === 'failed') {
+    fail(
+      `CI did not pass on ${sha.slice(0, 7)}; the build would refuse it.`,
+      runs.map((r) => `${r.conclusion}  ${r.url}`).join('\n')
+    );
+  }
+  return verdict;
 }
 
 function readReleaseState(repo, tag) {
@@ -279,6 +320,117 @@ async function findDispatchedRun(repo, dispatchedAt) {
   return null;
 }
 
+// Whether every job that did not pass never started: cancelled by GitHub with
+// no runner assigned and no step run, which is what a full macOS runner pool
+// looks like. The app's rerun-unstarted workflow starts such a run again, once.
+function onlyNeverStarted(jobs) {
+  const notPassed = jobs.filter((j) => j.conclusion !== 'success' && j.conclusion !== 'skipped');
+  return (
+    notPassed.length > 0 &&
+    notPassed.every((j) => j.conclusion === 'cancelled' && !j.steps && !j.runner)
+  );
+}
+
+// The run now: { status, conclusion, attempt }, or null when GitHub does not say.
+async function readRun(repo, id, lookupMs = RUN_LOOKUP_INTERVAL_MS) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const view = tryRun('gh', [
+      'api',
+      `repos/${repo}/actions/runs/${id}`,
+      '--jq',
+      '{status, conclusion, attempt: .run_attempt}',
+    ]);
+    if (view.ok) {
+      try {
+        return JSON.parse(view.out);
+      } catch {
+        /* fall through to retry */
+      }
+    }
+    await wait(lookupMs);
+  }
+  return null;
+}
+
+function readJobs(repo, id, attempt) {
+  const listed = tryRun('gh', [
+    'api',
+    `repos/${repo}/actions/runs/${id}/attempts/${attempt}/jobs?per_page=100`,
+    '--jq',
+    '[.jobs[] | {conclusion, steps: ((.steps // []) | length), runner: (.runner_name // "")}]',
+  ]);
+  if (!listed.ok) return [];
+  try {
+    return JSON.parse(listed.out || '[]');
+  } catch {
+    return [];
+  }
+}
+
+// Watches the run to its real end and says how it went: 'passed', 'failed',
+// or 'unknown' when GitHub stopped answering.
+//
+// `gh run watch` ending is not the run ending. It also stops when GitHub's API
+// has a bad moment, which used to be reported as a failed build while the
+// build carried on; and a run that failed only because a job never got a
+// runner is started again by GitHub a minute later. So after the watch stops,
+// the run itself is asked what happened.
+//
+// That second wait only makes sense in an app that has the workflow which does
+// the restarting (.github/workflows/rerun-unstarted.yml); without it a run
+// whose jobs never started has simply failed.
+//
+// The third argument is for the specs: shorter waits, and whether the app
+// restarts such runs.
+async function watchRun(repo, id, timing = {}) {
+  const lookupMs = timing.lookupMs ?? RUN_LOOKUP_INTERVAL_MS;
+  const rerunPollMs = timing.rerunPollMs ?? RERUN_POLL_MS;
+  const rerunWaitMs = timing.rerunWaitMs ?? RERUN_WAIT_MS;
+  const restartsUnstarted =
+    timing.restartsUnstarted ??
+    fs.existsSync(path.join(ROOT, '.github', 'workflows', 'rerun-unstarted.yml'));
+  let interruptions = 0;
+  let waitedForRerun = false;
+  for (;;) {
+    const watched = spawnSync('gh', ['run', 'watch', String(id), '--repo', repo, '--exit-status'], {
+      cwd: ROOT,
+      stdio: 'inherit',
+    });
+    if (watched.status === 0) return 'passed';
+
+    const state = await readRun(repo, id, lookupMs);
+    if (!state) return 'unknown';
+    if (state.status !== 'completed') {
+      interruptions += 1;
+      if (interruptions > MAX_WATCH_INTERRUPTIONS) return 'unknown';
+      console.log('\n  The watch stopped but the run is still going; watching it again.\n');
+      await wait(lookupMs);
+      continue;
+    }
+    if (state.conclusion === 'success') return 'passed';
+    if (
+      !restartsUnstarted ||
+      waitedForRerun ||
+      state.attempt !== 1 ||
+      !onlyNeverStarted(readJobs(repo, id, 1))
+    ) {
+      return 'failed';
+    }
+
+    waitedForRerun = true;
+    console.log('\n  The only jobs that did not pass never got a runner (GitHub was out of them).');
+    console.log('  Waiting for GitHub to start them again...\n');
+    const deadline = Date.now() + rerunWaitMs;
+    let restarted = false;
+    while (Date.now() < deadline && !restarted) {
+      await wait(rerunPollMs);
+      const now = await readRun(repo, id, lookupMs);
+      restarted = !!now && (now.attempt > 1 || now.status !== 'completed');
+    }
+    if (!restarted) return 'failed';
+  }
+}
+
 async function release(argv) {
   const options = parseArgs(argv);
   const pkg = require(path.join(ROOT, 'package.json'));
@@ -293,7 +445,8 @@ async function release(argv) {
 
   checkWorkingTreeIsReleasable(branch, options);
   checkSubmodulesArePushed();
-  const ciState = readCiState(repo, run('git', ['rev-parse', 'HEAD']));
+  const workflowText = readWorkflow();
+  const ciState = readCiState(repo, run('git', ['rev-parse', 'HEAD']), workflowText);
 
   const existing = readReleaseState(repo, tag);
   if (existing && !existing.isDraft && !options.republish) {
@@ -311,7 +464,12 @@ async function release(argv) {
   console.log(`    release     ${tag} - ${productName}`);
   console.log(`    macOS       ${options.variant}`);
   console.log(
-    `    CI          ${ciState === 'passed' ? 'passed' : 'still running; the build waits for it to pass'}`
+    `    CI          ${
+      {
+        passed: 'passed',
+        retry: 'failed once; the build runs its failed jobs once more and goes on if they pass',
+      }[ciState] || 'still running; the build waits for it to pass'
+    }`
   );
   if (existing) {
     // Stated exactly, because this is the line somebody reads before agreeing
@@ -345,6 +503,12 @@ async function release(argv) {
   }
 
   const dispatchedAt = Date.now();
+  // A workflow with a `republish` input refuses to rebuild a published version
+  // unless it is set, so --republish has to reach it.
+  const republishInput =
+    options.republish && workflowHasInput(workflowText, 'republish')
+      ? ['-f', 'republish=true']
+      : [];
   const dispatch = tryRun('gh', [
     'workflow',
     'run',
@@ -357,6 +521,7 @@ async function release(argv) {
     `macos_variant=${options.variant}`,
     '-f',
     `release=${options.mode}`,
+    ...republishInput,
   ]);
   if (!dispatch.ok) fail('Failed to dispatch the workflow.', dispatch.out);
   console.log('  Dispatched.');
@@ -374,13 +539,14 @@ async function release(argv) {
   }
 
   console.log('');
-  const watched = spawnSync(
-    'gh',
-    ['run', 'watch', String(dispatched.databaseId), '--repo', repo, '--exit-status'],
-    { cwd: ROOT, stdio: 'inherit' }
-  );
-
-  if (watched.status !== 0) {
+  const outcome = await watchRun(repo, dispatched.databaseId);
+  if (outcome === 'unknown') {
+    fail(
+      'Lost sight of the build: GitHub stopped answering. It may well still be running.',
+      `gh run watch ${dispatched.databaseId} --repo ${repo}`
+    );
+  }
+  if (outcome !== 'passed') {
     fail('The build failed.', `gh run view ${dispatched.databaseId} --repo ${repo} --log-failed`);
   }
 
@@ -419,4 +585,12 @@ function main({ root, argv = process.argv.slice(2) }) {
   );
 }
 
-module.exports = { main, parseArgs, repoFromRemoteUrl };
+module.exports = {
+  main,
+  parseArgs,
+  repoFromRemoteUrl,
+  workflowHasInput,
+  ciVerdict,
+  onlyNeverStarted,
+  watchRun,
+};
