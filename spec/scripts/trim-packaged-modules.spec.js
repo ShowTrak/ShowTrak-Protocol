@@ -37,6 +37,16 @@ function listFiles(root, relative = '') {
   return found.sort();
 }
 
+/** Make `link` a link to the folder `target`. False where this machine cannot create links. */
+function linkFolder(target, link) {
+  try {
+    fs.symlinkSync(target, link, 'junction');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const TYPES_NODE = {
   'node_modules/@types/node/package.json': '{"name":"@types/node","types":"index.d.ts"}',
   'node_modules/@types/node/index.d.ts': 'declare const a: number;',
@@ -130,6 +140,11 @@ test('a package under @types with anything Node could load is left alone', (t) =
     source: { 'index.d.ts': 'export {};', 'index.ts': 'export {};' },
     nested: { 'index.d.ts': 'export {};', 'node_modules/dep/index.js': 'module.exports = {};' },
     empty: { 'package.json': '{}', 'README.md': '# Nothing' },
+    // Named like a readme or a licence, and something Node could load all the same.
+    readmeScript: { 'index.d.ts': 'export {};', 'README.js': 'module.exports = {};' },
+    licenceModule: { 'index.d.ts': 'export {};', 'LICENSE.mjs': 'export {};' },
+    readmeData: { 'index.d.ts': 'export {};', 'readme.json': '{}' },
+    licenceAddon: { 'index.d.ts': 'export {};', 'licence.node': 'addon' },
   };
   const files = { ...TYPES_NODE };
   for (const [name, contents] of Object.entries(packages)) {
@@ -202,18 +217,54 @@ test('a link is never followed out of the app', (t) => {
   const outside = makeTree(t, { 'node/index.d.ts': 'export {};' });
   const root = makeTree(t, { 'node_modules/express/index.js': 'module.exports = {};' });
   fs.mkdirSync(path.join(root, 'node_modules', '@types'));
-  try {
-    fs.symlinkSync(
-      path.join(outside, 'node'),
-      path.join(root, 'node_modules', '@types', 'node'),
-      'junction'
-    );
-  } catch {
+  if (!linkFolder(path.join(outside, 'node'), path.join(root, 'node_modules', '@types', 'node'))) {
     t.skip('this machine cannot create links');
     return;
   }
   assert.deepEqual(trimPackagedModules(root), { removed: [], bytes: 0 });
   assert.ok(fs.existsSync(path.join(outside, 'node', 'index.d.ts')));
+});
+
+test('a node_modules folder that is a link is not looked into', (t) => {
+  // Somebody else's node_modules, with everything this would remove from its own.
+  const theirs = { ...TYPES_NODE, ...SQLITE3 };
+  const outside = makeTree(t, theirs);
+  const elsewhere = path.join(outside, 'node_modules');
+
+  // The app's own node_modules is the link.
+  const linked = makeTree(t, { 'package.json': '{}' });
+  if (!linkFolder(elsewhere, path.join(linked, 'node_modules'))) {
+    t.skip('this machine cannot create links');
+    return;
+  }
+  assert.deepEqual(trimPackagedModules(linked), { removed: [], bytes: 0 });
+
+  // One nested inside a package of the app is.
+  const nested = makeTree(t, {
+    ...TYPES_NODE,
+    'node_modules/engine.io/build/engine.io.js': 'module.exports = {};',
+  });
+  linkFolder(elsewhere, path.join(nested, 'node_modules', 'engine.io', 'node_modules'));
+  assert.deepEqual(trimPackagedModules(nested).removed, ['node_modules/@types/node']);
+
+  assert.deepEqual(listFiles(outside), Object.keys(theirs).sort());
+});
+
+test('a folder to remove that is a link is left where it is', (t) => {
+  const outside = makeTree(t, { 'deps/sqlite-autoconf-3520000.tar.gz': 'x'.repeat(4000) });
+  const root = makeTree(t, {
+    'node_modules/sqlite3/lib/sqlite3.js': 'module.exports = {};',
+    'node_modules/sqlite3/src/database.cc': '// c++',
+    'node_modules/sqlite3/build/Release/node_sqlite3.node': 'addon',
+  });
+  const link = path.join(root, 'node_modules', 'sqlite3', 'deps');
+  if (!linkFolder(path.join(outside, 'deps'), link)) {
+    t.skip('this machine cannot create links');
+    return;
+  }
+  assert.deepEqual(trimPackagedModules(root).removed, ['node_modules/sqlite3/src']);
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+  assert.deepEqual(listFiles(outside), ['deps/sqlite-autoconf-3520000.tar.gz']);
 });
 
 test('a type-only package is declarations, with at most its package.json, licence and readme', (t) => {
@@ -222,7 +273,10 @@ test('a type-only package is declarations, with at most its package.json, licenc
     'types/index.d.ts': 'export {};',
     'types/LICENSE': 'MIT',
     'types/license.txt': 'MIT',
+    'types/LICENCE.md': 'MIT',
     'types/README.md': '# Types',
+    'types/Readme.markdown': '# Types',
+    'types/sub/README': 'Types',
     'types/sub/more.d.mts': 'export {};',
     'docs/README.md': '# Nothing else',
     'docs/package.json': '{}',
