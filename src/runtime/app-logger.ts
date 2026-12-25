@@ -9,8 +9,8 @@
 // The two apps carried this as two copies of one file, Timers' "a port of
 // ShowTrak Server's logger", and fixes to the write queue had to be made twice.
 // What differs between them is passed in: the app's name, its logs folder,
-// the colours, whether this is a Squirrel install run, and, for the Server
-// only, the live feed its log console reads (`Feed`).
+// whether this is a Squirrel install run, and, for the Server only, the live
+// feed its log console reads (`Feed`).
 //
 // ShowTrak Client does NOT use this, deliberately: an unattended agent that
 // crashes must not lose the lines that explain why, so its sink writes
@@ -18,6 +18,7 @@
 import fs from 'fs';
 import path from 'path';
 
+import { CreateConsoleColors } from './console-colors';
 import {
   GetDatestampLabel,
   GetDateTimeStamp,
@@ -29,7 +30,7 @@ import {
   type LoggerConfigureOptions,
 } from './logging';
 
-/** The colours the console tags use: picocolors' functions, passed in by the app. */
+/** The colours the console tags use: each returns its text, coloured or as it was. */
 export interface LogColors {
   cyan(text: string): string;
   magenta(text: string): string;
@@ -63,11 +64,16 @@ export interface AppLoggingOptions {
   AppName: string;
   /** The folder the daily files go in. Created when the logging is, if missing. */
   LogDirectory: string;
-  /** Colours for the console copy (the app's picocolors). The file copy is never coloured. */
-  Colors: LogColors;
   /**
-   * True for a Squirrel.Windows install or update run (electron-squirrel-startup),
-   * which should leave no log file behind: lines go to the console only.
+   * Colours for the console copy; the file copy is never coloured. Defaults to
+   * CreateConsoleColors(), which decides whether to colour as the logging is
+   * created.
+   */
+  Colors?: LogColors;
+  /**
+   * True for a Squirrel.Windows install, update or uninstall run
+   * (IsSquirrelStartupRun), which should leave no log file behind: lines go to
+   * the console only.
    */
   SkipFileWrites?: boolean;
   /** ShowTrak Server's log console. */
@@ -165,7 +171,8 @@ export interface AppLogging {
  * LOG_TO_FILE=false turn either copy off.
  */
 export function CreateAppLogging(Options: AppLoggingOptions): AppLogging {
-  const { AppName, LogDirectory, Colors, SkipFileWrites = false, Feed } = Options;
+  const { AppName, LogDirectory, SkipFileWrites = false, Feed } = Options;
+  const Colors = Options.Colors ?? CreateConsoleColors();
   const fsp = fs.promises;
 
   if (!fs.existsSync(LogDirectory)) {
