@@ -60,20 +60,24 @@ const HTML_ANCHOR = /<[^>]+\s(?:id|name)\s*=\s*["']?([^"'\s>]+)["']?/gi;
 // `[text](<a b.md>)`, with or without spaces before it.
 const HTML_TAG = /(?<!\]\([ \t]*)<\/?[A-Za-z][^<>]*>/g;
 const AUTOLINK = /(?<!\]\([ \t]*)<[A-Za-z][A-Za-z0-9+.-]*:[^<>\s]*>/g;
-// Inline code: backticks, and the text up to as many backticks again.
-const CODE_SPAN = /(`+)(.*?[^`])\1(?!`)/g;
-// Inline code or an HTML tag, whichever starts first: a tag inside code is
-// text. The tag may go on to the next line.
-const CODE_OR_TAG = /(`+).*?[^`]\1(?!`)|<[A-Za-z][^>]*>?/g;
+// Inline code: a run of backticks, and the text up to the next run of the same
+// length. To find it where GitHub does, the text is read in the order it is
+// written: an escaped character opens nothing, and neither does a run of
+// backticks that no run closes. Those two are matched only to be stepped over;
+// a match is inline code when it has an inside.
+const CODE_SPAN = /\\.|(`+)(?!`)(.*?[^`])\1(?!`)|`+/g;
+// The same, and an HTML tag. Whichever starts first holds what is inside it: a
+// tag in code is text, and a backtick in a tag opens no code. A tag with no end
+// on its line may go on to the next.
+const CODE_OR_TAG = new RegExp(`${CODE_SPAN.source}|<\\/?[A-Za-z][^<>]*>?`, 'g');
 // Stands in for a piece of inline code while the text around it is read.
 const HELD_CODE = /\uE000(\d+)\uE001/g;
 // The `>` markers of a quote, as many as it is deep.
 const QUOTE_MARKERS = /^(?: {0,3}> ?)+/;
-// A character reference, `&amp;` or `&#233;`. Inline code and an escape are
-// matched only to be stepped over: `&amp;` in code, or after a backslash, is
-// those five characters.
-const REFERENCE =
-  /(`+).*?[^`]\1(?!`)|\\.|&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z][A-Za-z0-9]*));/g;
+// A character reference, `&amp;` or `&#233;`. An escape is matched only to be
+// stepped over: `&amp;` after a backslash is those five characters. So is one
+// in inline code, which is taken out of a heading before this is read.
+const REFERENCE = /\\.|&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z][A-Za-z0-9]*));/g;
 // The named ones people type in a heading. GitHub knows every HTML name; one
 // that is not here is read as written.
 const NAMED_REFERENCES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
@@ -121,7 +125,9 @@ function readLines(text) {
     });
   const prose = lines.map((line) =>
     line
-      .replace(CODE_SPAN, (span) => span.replace(/[[\]\\]/g, MASKED))
+      .replace(CODE_SPAN, (span, _ticks, inside) =>
+        inside === undefined ? span : span.replace(/[[\]\\]/g, MASKED)
+      )
       .replace(AUTOLINK, blank)
       .replace(HTML_TAG, blank)
   );
@@ -130,7 +136,7 @@ function readLines(text) {
 
 /** Character references as the characters they stand for: `&amp;` is `&`. */
 function decodeReferences(text) {
-  return text.replace(REFERENCE, (whole, _code, decimal, hex, name) => {
+  return text.replace(REFERENCE, (whole, decimal, hex, name) => {
     if (name) return NAMED_REFERENCES[name] ?? whole;
     if (!decimal && !hex) return whole;
     const point = decimal ? Number(decimal) : Number.parseInt(hex, 16);
@@ -142,11 +148,14 @@ function decodeReferences(text) {
 /** The text of a heading as it is read: no emphasis, code, link or HTML syntax. */
 function headingText(source) {
   // Inline code is read as it is written: `<button>` in it is text, not a
-  // tag. It is taken out while the rest is read and put back at the end.
+  // tag. It is taken out while the rest is read and put back at the end. A
+  // tag is left out; one with no end is text.
   const code = [];
   const text = source
-    .replace(CODE_SPAN, (_span, _ticks, inside) => `\uE000${code.push(inside) - 1}\uE001`)
-    .replace(HTML_TAG, '')
+    .replace(CODE_OR_TAG, (span, _ticks, inside) => {
+      if (inside !== undefined) return `\uE000${code.push(inside) - 1}\uE001`;
+      return span.startsWith('<') && span.endsWith('>') ? '' : span;
+    })
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]*)\]\[[^\]]*\]/g, '$1');
@@ -195,7 +204,7 @@ function collectAnchors(lines) {
     }
     // An id or a name in an HTML tag. One in inline code makes no anchor.
     for (const [span] of line.matchAll(CODE_OR_TAG)) {
-      if (span.startsWith('`')) continue;
+      if (!span.startsWith('<')) continue;
       for (const match of span.matchAll(HTML_ANCHOR)) anchors.add(match[1].toLowerCase());
     }
   });

@@ -202,6 +202,14 @@ test('heading anchors are GitHub’s', () => {
     ['## The `<button>` element', 'the-button-element'],
     ['## Use `<a id="x">` here', 'use-a-idx-here'],
     ['## `<b>` beside <b>bold</b>', 'b-beside-bold'],
+    // It is found where GitHub finds it: a backtick in a tag opens none, nor
+    // does an escaped one, nor a run with no run of its length after it.
+    ['## <span title="`">Hello</span> `world`', 'hello-world'],
+    ['## \\`<b>bold</b>\\` end', 'bold-end'],
+    ['## ``<i>x</i>` end', 'x-end'],
+    ['## ``a &amp; b` c', 'a--b-c'],
+    // An escaped `<` starts no tag.
+    ['## \\<b> is text', 'b-is-text'],
     ['###### Deep', 'deep'],
     ['Setext Title\n============', 'setext-title'],
     ['Setext Section\n--------------', 'setext-section'],
@@ -250,6 +258,11 @@ test('an HTML anchor is a place to link to', () => {
   assert.deepEqual(check('`<a id="one">` and <a id="two"></a>\n\n[a](#two) [b](#one)\n'), [
     `3:14 ${NO_ANCHOR('one')}`,
   ]);
+  // Between escaped backticks, or runs of different lengths, it is a tag still.
+  assert.deepEqual(check('\\`<a id="install"></a>\\`\n\n[a](#install)\n'), []);
+  assert.deepEqual(check('``<a id="install"></a>`\n\n[a](#install)\n'), []);
+  // After an escaped backtick the next one opens code.
+  assert.deepEqual(check('\\``<a id="x"></a>`\n\n[a](#x)\n'), [`3:4 ${NO_ANCHOR('x')}`]);
 });
 
 test('a heading inside a quote is a place to link to', () => {
@@ -274,6 +287,11 @@ test('code is not read: fenced, inline, or a heading-like line inside a fence', 
   assert.deepEqual(check('- item\n\n  ```sh\n  echo "[x]"\n  ```\n'), []);
   assert.deepEqual(check('Use `arr[0]`, ``a[1]`b[2]`` and `[x][y]` here.\n'), []);
   assert.deepEqual(check('[`arr[0]` docs][d]\n\n[d]: https://e.com\n'), []);
+  // An escaped backtick opens no code, nor does a run that no run of its
+  // length closes: what follows is text.
+  assert.deepEqual(check('Use \\` and [label] and \\` here.\n'), [`1:12 ${NOT_FOUND('label')}`]);
+  assert.deepEqual(check('``a [label] `\n'), [`1:5 ${NOT_FOUND('label')}`]);
+  assert.deepEqual(check('``a ` [label]``\n'), []);
   // A shell comment in a fence is not a heading.
   assert.deepEqual(check('```sh\n# install\n```\n\n[a](#install)\n'), [
     `5:4 ${NO_ANCHOR('install')}`,
