@@ -1,9 +1,12 @@
 // The judgement in .github/scripts/suite-status.js: what a workflow's run
 // history says about it, when a schedule has stopped, which branch is an app's
-// pre-release line, and how a problem reads. The rest asks GitHub and is
-// exercised by the hourly Suite status workflow.
+// pre-release line, and how a problem reads. The collecting, which asks GitHub
+// through `gh`, is run against a stand-in gh at the end of this file.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 const Status = require('../../.github/scripts/suite-status');
 
@@ -254,3 +257,198 @@ test('the page lists the problems first, then everything that was checked', () =
   });
   assert.match(Green, /## Nothing is red/);
 });
+
+// collect drives `gh`, so it is run against a stand-in: a script named gh,
+// first on the PATH, that answers each route from a table (a route that is not
+// in it is a 404, { fail } is that error) and notes when it started and when it
+// ended. The notes show how many requests were in flight together.
+const GH_TAKES_MS = 300;
+function fakeGh(t, Answers) {
+  const Dir = fs.mkdtempSync(path.join(os.tmpdir(), 'st-fake-gh-status-'));
+  t.after(() => fs.rmSync(Dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(Dir, 'answers.json'), JSON.stringify(Answers));
+  fs.writeFileSync(path.join(Dir, 'calls'), '');
+  fs.writeFileSync(
+    path.join(Dir, 'gh'),
+    [
+      '#!/usr/bin/env node',
+      "const fs = require('node:fs');",
+      "const path = require('node:path');",
+      'const route = process.argv[3];',
+      "const note = (what) => fs.appendFileSync(path.join(__dirname, 'calls'), `${what} ${Date.now()} ${route}\\n`);",
+      "const answers = JSON.parse(fs.readFileSync(path.join(__dirname, 'answers.json'), 'utf8'));",
+      "note('start');",
+      'setTimeout(() => {',
+      "  note('end');",
+      '  const answer = answers[route];',
+      '  if (answer === undefined || (answer && answer.fail)) {',
+      "    process.stderr.write(`${answer ? answer.fail : 'gh: Not Found (HTTP 404)'}\\n`);",
+      '    process.exit(1);',
+      '  }',
+      '  process.stdout.write(JSON.stringify(answer));',
+      `}, ${GH_TAKES_MS});`,
+    ].join('\n'),
+    { mode: 0o755 }
+  );
+  const Before = process.env.PATH;
+  process.env.PATH = `${Dir}${path.delimiter}${Before}`;
+  t.after(() => {
+    process.env.PATH = Before;
+  });
+  /** Every call as { What, At, Route }, in the order it was noted. */
+  return () =>
+    fs
+      .readFileSync(path.join(Dir, 'calls'), 'utf8')
+      .trim()
+      .split('\n')
+      .filter(Boolean)
+      .map((Line) => {
+        const [What, AtMs, ...Route] = Line.split(' ');
+        return { What, At: Number(AtMs), Route: Route.join(' ') };
+      });
+}
+/** The most requests that were running at the same moment. */
+function mostAtOnce(Calls) {
+  // An end and a start in the same millisecond: the end counts first, so a
+  // request that only began because another finished is not counted with it.
+  const Ordered = [...Calls].sort(
+    (A, B) => A.At - B.At || (A.What === B.What ? 0 : A.What === 'end' ? -1 : 1)
+  );
+  let Running = 0;
+  let Most = 0;
+  for (const Call of Ordered) {
+    Running += Call.What === 'start' ? 1 : -1;
+    Most = Math.max(Most, Running);
+  }
+  return Most;
+}
+const POSIX = process.platform === 'win32' ? { skip: 'the stand-in gh is a script file' } : {};
+
+const Repo = (Name, Extra = {}) => ({
+  full_name: Name,
+  private: false,
+  archived: false,
+  fork: false,
+  default_branch: 'main',
+  ...Extra,
+});
+const Workflow = (Name) => ({
+  name: Name,
+  path: `.github/workflows/${Name.toLowerCase()}.yml`,
+  state: 'active',
+  html_url: `https://example.test/${Name}`,
+});
+const BranchRun = (Name, Branch, HoursAgo, Conclusion) => ({
+  ...Run(HoursAgo, Conclusion),
+  // The time is the real one, not the fixed NOW above: collect judges age
+  // against the clock.
+  created_at: new Date(Date.now() - HoursAgo * HOUR).toISOString(),
+  path: `.github/workflows/${Name.toLowerCase()}.yml`,
+  head_branch: Branch,
+});
+const RunsRoute = (Name, Branch) =>
+  `repos/${Name}/actions/runs?branch=${encodeURIComponent(Branch)}&per_page=100&exclude_pull_requests=true`;
+
+test(
+  'collect asks for many things at once, never more than eight, and reports in the listed order',
+  POSIX,
+  async (t) => {
+    const Plain = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((N) => `ShowTrak/Repo0${N}`);
+    const Server = 'ShowTrak/ShowTrakServer';
+    const Module = 'bitfocus/companion-module-showtrak-server';
+    const Answers = {
+      'orgs/ShowTrak/repos?type=all&sort=full_name&per_page=100&page=1': [
+        ...Plain.map((Name) => Repo(Name)),
+        Repo('ShowTrak/Retired', { archived: true }),
+        // Parked: listed by GitHub, not watched.
+        Repo('ShowTrak/ShowTrakFlow'),
+        Repo(Server),
+      ],
+      [`repos/${Module}`]: Repo(Module),
+      [`repos/${Server}/branches?per_page=100&page=1`]: [
+        { name: 'main' },
+        { name: 'beta/3.37.0' },
+        { name: 'beta/3.38.0' },
+      ],
+      [`repos/${Server}/releases/latest`]: { tag_name: 'v3.37.0' },
+      [`repos/${Server}/actions/workflows?per_page=100`]: { workflows: [Workflow('CI')] },
+      [RunsRoute(Server, 'main')]: { workflow_runs: [BranchRun('CI', 'main', 1, 'success')] },
+      [RunsRoute(Server, 'beta/3.38.0')]: {
+        workflow_runs: [BranchRun('CI', 'beta/3.38.0', 1, 'success')],
+      },
+      [`repos/${Module}/actions/workflows?per_page=100`]: { workflows: [Workflow('CI')] },
+      [RunsRoute(Module, 'main')]: { workflow_runs: [BranchRun('CI', 'main', 1, 'success')] },
+    };
+    for (const Name of Plain) {
+      Answers[`repos/${Name}/actions/workflows?per_page=100`] = { workflows: [Workflow('CI')] };
+      Answers[RunsRoute(Name, 'main')] = {
+        workflow_runs: [BranchRun('CI', 'main', 1, 'success')],
+      };
+    }
+    // One repository cannot be read, one is failing, one has no workflows.
+    Answers['repos/ShowTrak/Repo03/actions/workflows?per_page=100'] = {
+      fail: 'gh: Server Error (HTTP 502)',
+    };
+    Answers[RunsRoute('ShowTrak/Repo05', 'main')] = {
+      workflow_runs: [
+        BranchRun('CI', 'main', 2, 'failure'),
+        BranchRun('CI', 'main', 3, 'failure'),
+        BranchRun('CI', 'main', 30, 'success'),
+      ],
+    };
+    Answers['repos/ShowTrak/Repo07/actions/workflows?per_page=100'] = { workflows: [] };
+    const Calls = fakeGh(t, Answers);
+
+    const Result = await Status.collect();
+
+    assert.deepEqual(
+      Result.repos.map((Entry) => Entry.repo),
+      [...Plain.filter((Name) => !/Repo0[37]$/.test(Name)), Server, Module]
+    );
+    assert.deepEqual(
+      Result.repos.find((Entry) => Entry.repo === Server).branches.map((Entry) => Entry.branch),
+      ['main', 'beta/3.38.0']
+    );
+    assert.equal(Result.ok, false);
+    assert.deepEqual(
+      Result.problems.map((Problem) => [Problem.kind, Problem.repo]),
+      [
+        ['unknown', 'ShowTrak/Repo03'],
+        ['failing', 'ShowTrak/Repo05'],
+      ]
+    );
+    assert.equal(Result.problems[0].detail, 'gh: Server Error (HTTP 502)');
+    assert.equal(Result.problems[1].failures, 2);
+    assert.equal(Result.summary.length, 2);
+
+    const Asked = Calls();
+    assert.ok(
+      !Asked.some((Call) => /ShowTrakFlow|Retired/.test(Call.Route)),
+      'a repository that is not watched is not asked about'
+    );
+    // 13 requests are ready together once the repositories are known (a list
+    // of workflows each, and the Server's branches and latest release).
+    const Most = mostAtOnce(Asked);
+    assert.ok(Most <= 8, `at most 8 requests at once, saw ${Most}`);
+    assert.ok(Most >= 2, `requests overlap, saw ${Most} at once`);
+  }
+);
+
+test(
+  'collect fails, with what gh said, when the repositories cannot be listed',
+  POSIX,
+  async (t) => {
+    fakeGh(t, {
+      'orgs/ShowTrak/repos?type=all&sort=full_name&per_page=100&page=1': {
+        fail: 'gh: To get started with GitHub CLI, please run:  gh auth login',
+      },
+      'repos/bitfocus/companion-module-showtrak-server': Repo(
+        'bitfocus/companion-module-showtrak-server'
+      ),
+    });
+    await assert.rejects(Status.collect(), (Failure) => {
+      assert.match(Failure.stderr, /gh auth login/);
+      return true;
+    });
+  }
+);

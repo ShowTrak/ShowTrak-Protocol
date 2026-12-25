@@ -30,7 +30,7 @@
 //
 // One file, no dependencies, so it can also be piped straight from GitHub into
 // node without a checkout.
-const { execFileSync } = require('node:child_process');
+const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -47,6 +47,11 @@ const WITH_BETA_LINE = new Set([
 ]);
 
 const RUNS_PER_BRANCH = 100;
+// Requests to GitHub in flight at once. Asked one after another the whole check
+// takes about 20 seconds, which is too long for something that runs when a
+// working session opens; eight at a time is a few seconds, and nowhere near
+// what GitHub minds.
+const REQUESTS_AT_ONCE = 8;
 // A run started by hand (a release build) that failed is only news for a while:
 // after this the branch has usually moved on without it.
 const MANUAL_FAILURE_DAYS = 14;
@@ -55,20 +60,64 @@ const DAY = 24 * HOUR;
 
 // --- GitHub ---------------------------------------------------------------------------
 
+// Runs the tasks it is given, at most `max` at a time, in the order they came.
+function limiter(max) {
+  let running = 0;
+  const waiting = [];
+  const next = () => {
+    if (running >= max || !waiting.length) return;
+    running += 1;
+    const { task, resolve, reject } = waiting.shift();
+    task()
+      .then(resolve, reject)
+      .finally(() => {
+        running -= 1;
+        next();
+      });
+  };
+  return (task) =>
+    new Promise((resolve, reject) => {
+      waiting.push({ task, resolve, reject });
+      next();
+    });
+}
+
+const queued = limiter(REQUESTS_AT_ONCE);
+
+// One request through `gh`. A failure rejects with an Error that carries gh's
+// stderr (as execFileSync's did), which is where GitHub's reason is.
 function api(route) {
-  const out = execFileSync('gh', ['api', route], {
-    encoding: 'utf8',
-    maxBuffer: 128 * 1024 * 1024,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  return JSON.parse(out);
+  return queued(
+    () =>
+      new Promise((resolve, reject) => {
+        const child = execFile(
+          'gh',
+          ['api', route],
+          { encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 },
+          (error, stdout, stderr) => {
+            if (error) {
+              error.stderr = stderr;
+              reject(error);
+              return;
+            }
+            try {
+              resolve(JSON.parse(stdout));
+            } catch (parseError) {
+              reject(parseError);
+            }
+          }
+        );
+        // gh is given nothing to read.
+        if (child.stdin) child.stdin.end();
+      })
+  );
 }
 
 // Every page of a list that GitHub returns as a plain array.
-function apiList(route) {
+async function apiList(route) {
   const all = [];
   for (let page = 1; page <= 10; page++) {
-    const batch = api(`${route}${route.includes('?') ? '&' : '?'}per_page=100&page=${page}`);
+    const batch = await api(`${route}${route.includes('?') ? '&' : '?'}per_page=100&page=${page}`);
     all.push(...batch);
     if (batch.length < 100) break;
   }
@@ -242,16 +291,25 @@ function renderMarkdown(status) {
 
 // --- collecting -------------------------------------------------------------------------
 
-function listRepos(publicOnly) {
-  const found = apiList(`orgs/${ORG}/repos?type=all&sort=full_name`).map((repo) => ({
+// The requests of one repository do not depend on another's, and within a
+// repository only the list of runs needs to know the branches first, so
+// everything that can be asked for together is. What comes back is put together
+// in a fixed order (repositories as listed, branches as watched), so the report
+// reads the same from one run to the next however the answers arrived.
+
+async function listRepos(publicOnly) {
+  const [ours, elsewhere] = await Promise.all([
+    apiList(`orgs/${ORG}/repos?type=all&sort=full_name`),
+    Promise.all(ELSEWHERE.map((name) => api(`repos/${name}`))),
+  ]);
+  const found = ours.map((repo) => ({
     repo: repo.full_name,
     private: !!repo.private,
     archived: !!repo.archived,
     fork: !!repo.fork,
     defaultBranch: repo.default_branch,
   }));
-  for (const name of ELSEWHERE) {
-    const repo = api(`repos/${name}`);
+  for (const repo of elsewhere) {
     found.push({
       repo: repo.full_name,
       private: !!repo.private,
@@ -266,25 +324,33 @@ function listRepos(publicOnly) {
   );
 }
 
-function watchedBranches(repo) {
+async function watchedBranches(repo) {
   const branches = [repo.defaultBranch];
   if (WITH_BETA_LINE.has(repo.repo)) {
-    const names = apiList(`repos/${repo.repo}/branches`).map((branch) => branch.name);
-    let stable = null;
-    try {
-      stable = api(`repos/${repo.repo}/releases/latest`).tag_name;
-    } catch {
-      /* no stable release yet: any beta line is ahead of it */
-    }
-    const line = betaLine(names, stable);
+    const [list, stable] = await Promise.all([
+      apiList(`repos/${repo.repo}/branches`),
+      api(`repos/${repo.repo}/releases/latest`).then(
+        (release) => release.tag_name,
+        // No stable release yet: any beta line is ahead of it.
+        () => null
+      ),
+    ]);
+    const line = betaLine(
+      list.map((branch) => branch.name),
+      stable
+    );
     if (line) branches.push(line);
   }
   return branches;
 }
 
-function checkRepo(repo, now) {
+async function checkRepo(repo, now) {
   const problems = [];
-  const workflows = api(`repos/${repo.repo}/actions/workflows?per_page=100`).workflows.filter(
+  const [listed, branchNames] = await Promise.all([
+    api(`repos/${repo.repo}/actions/workflows?per_page=100`),
+    watchedBranches(repo),
+  ]);
+  const workflows = listed.workflows.filter(
     // "dynamic" workflows are GitHub's own (Dependabot, Copilot), not ours.
     (workflow) => !workflow.path.startsWith('dynamic/')
   );
@@ -302,11 +368,16 @@ function checkRepo(repo, now) {
     }
   }
 
+  const runLists = await Promise.all(
+    branchNames.map((branch) =>
+      api(
+        `repos/${repo.repo}/actions/runs?branch=${encodeURIComponent(branch)}&per_page=${RUNS_PER_BRANCH}&exclude_pull_requests=true`
+      )
+    )
+  );
   const branches = [];
-  for (const branch of watchedBranches(repo)) {
-    const runs = api(
-      `repos/${repo.repo}/actions/runs?branch=${encodeURIComponent(branch)}&per_page=${RUNS_PER_BRANCH}&exclude_pull_requests=true`
-    ).workflow_runs.filter(
+  for (const [index, branch] of branchNames.entries()) {
+    const runs = runLists[index].workflow_runs.filter(
       (run) =>
         nameOf.has(run.path) &&
         run.head_branch === branch &&
@@ -360,17 +431,28 @@ function checkRepo(repo, now) {
   return { repo: repo.repo, private: repo.private, branches, problems };
 }
 
-function collect({ publicOnly = false, now = Date.now() } = {}) {
+async function collect({ publicOnly = false, now = Date.now() } = {}) {
   const repos = [];
   const problems = [];
-  for (const repo of listRepos(publicOnly)) {
-    try {
-      const checked = checkRepo(repo, now);
+  const watched = await listRepos(publicOnly);
+  // A repository that cannot be read is one problem of its own (below), not
+  // the end of the whole check.
+  const results = await Promise.all(
+    watched.map((repo) =>
+      checkRepo(repo, now).then(
+        (checked) => ({ checked }),
+        (error) => ({ error })
+      )
+    )
+  );
+  for (const [index, repo] of watched.entries()) {
+    const { checked, error } = results[index];
+    if (checked) {
       problems.push(...checked.problems);
       if (checked.branches.length) {
         repos.push({ repo: checked.repo, private: checked.private, branches: checked.branches });
       }
-    } catch (error) {
+    } else {
       const detail = String((error && error.stderr) || (error && error.message) || error)
         .trim()
         .split('\n')[0]
@@ -390,11 +472,11 @@ function collect({ publicOnly = false, now = Date.now() } = {}) {
 
 // --- command line -----------------------------------------------------------------------
 
-function main(argv) {
+async function main(argv) {
   const flags = new Set(argv.filter((arg) => arg.startsWith('--') && arg !== '--out'));
   const outIndex = argv.indexOf('--out');
   const outDir = outIndex >= 0 ? argv[outIndex + 1] : null;
-  const status = collect({ publicOnly: flags.has('--public-only') });
+  const status = await collect({ publicOnly: flags.has('--public-only') });
 
   if (outDir) {
     fs.mkdirSync(outDir, { recursive: true });
@@ -419,7 +501,14 @@ function main(argv) {
   if (flags.has('--exit-code') && !status.ok) process.exitCode = 1;
 }
 
-// Run as a file, or piped into `node -` (which has no main module).
-if (require.main === module || module.id === '[stdin]') main(process.argv.slice(2));
+// Run as a file, or piped into `node -` (which has no main module). When the
+// check cannot be made at all (no network, gh not signed in), say why and end
+// with an error, as it always has.
+if (require.main === module || module.id === '[stdin]') {
+  main(process.argv.slice(2)).catch((error) => {
+    console.error(String((error && error.stderr) || (error && error.stack) || error).trim());
+    process.exitCode = 1;
+  });
+}
 
 module.exports = { betaLine, verdict, isNews, stalledSchedule, describe, renderMarkdown, collect };
