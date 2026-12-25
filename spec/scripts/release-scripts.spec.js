@@ -21,27 +21,18 @@ test('publish defaults to a signed, notarised, watched release that asks first',
     yes: false,
     watch: true,
     allowDirty: false,
-    republish: false,
   });
 });
 
 test('publish reads every option', () => {
   assert.deepEqual(
-    Publish.parseArgs([
-      '--draft',
-      '-y',
-      '--no-watch',
-      '--allow-dirty',
-      '--republish',
-      '--variant=unsigned',
-    ]),
+    Publish.parseArgs(['--draft', '-y', '--no-watch', '--allow-dirty', '--variant=unsigned']),
     {
       mode: 'draft',
       variant: 'unsigned',
       yes: true,
       watch: false,
       allowDirty: true,
-      republish: true,
     }
   );
   assert.equal(Publish.parseArgs(['--yes']).yes, true);
@@ -54,6 +45,9 @@ test('publish refuses an unknown option or variant', (t) => {
   });
   assert.throws(() => Publish.parseArgs(['--publish-everything']), /exit 1/);
   assert.throws(() => Publish.parseArgs(['--variant=notarized']), /exit 1/);
+  // There used to be a way to rebuild a published version in place. A published
+  // release is never rebuilt now, so the option is refused like any other.
+  assert.throws(() => Publish.parseArgs(['--republish']), /exit 1/);
 });
 
 test('publish finds owner/repo in https and ssh GitHub remotes', () => {
@@ -69,27 +63,27 @@ test('publish finds owner/repo in https and ssh GitHub remotes', () => {
   assert.equal(Publish.repoFromRemoteUrl(''), null);
 });
 
-test('publish passes republish on only when the workflow has that input', () => {
-  const Workflow = [
-    'on:',
-    '  workflow_dispatch:',
-    '    inputs:',
-    '      release:',
-    '        type: choice',
-    '      republish:',
-    '        # republish: is explained here',
-    '        type: boolean',
+test("publish knows whether the app's release gate gives a failed CI run a second try", () => {
+  // An app whose workflow calls the shared one: the gate is in the shared file.
+  const Caller = [
     'jobs:',
-    '  release:',
-    '    env:',
-    '      REPUBLISH: ${{ inputs.republish }}',
+    '  build:',
+    '    uses: ShowTrak/ShowTrak-Protocol/.github/workflows/electron-release.yml@main',
   ].join('\n');
-  assert.equal(Publish.workflowHasInput(Workflow, 'republish'), true);
-  assert.equal(Publish.workflowHasInput(Workflow, 'release'), true);
-  // An older workflow: the word appears, the input does not.
-  const Older = Workflow.replace('      republish:\n', '');
-  assert.equal(Publish.workflowHasInput(Older, 'republish'), false);
-  assert.equal(Publish.workflowHasInput('', 'republish'), false);
+  assert.equal(Publish.gateRetriesFailedCi(Caller), true);
+  // A branch that still carries its own full copy, with the retry in it...
+  const OwnCopy = [
+    'jobs:',
+    '  ci-gate:',
+    '    steps:',
+    '      - run: |',
+    '          gh run rerun "$first_try" --failed --repo "$GITHUB_REPOSITORY"',
+  ].join('\n');
+  assert.equal(Publish.gateRetriesFailedCi(OwnCopy), true);
+  // ...and an older copy, whose gate refuses the first failure.
+  assert.equal(Publish.gateRetriesFailedCi(OwnCopy.replace('gh run rerun', 'gh run view')), false);
+  assert.equal(Publish.gateRetriesFailedCi(''), false);
+  assert.equal(Publish.gateRetriesFailedCi(undefined), false);
 });
 
 test('publish reads the CI runs of a commit the way the release gate does', () => {

@@ -354,8 +354,30 @@ cd shared && git pull origin main && cd .. && git add shared
 
 [`e2e/`](e2e/README.md) runs real built apps against each other: new and released
 Servers and Clients in every upgrade pairing, the Companion modules, and the QLab
-definition. CI runs it nightly, on changes to it, and from the Server and Client
-release workflows, so nothing is published that breaks an older install.
+definition. CI runs it nightly, on changes to it, and from the release workflow
+when a Server or Client release is built, so nothing is published that breaks an
+older install.
+
+## Release workflow
+
+[`.github/workflows/electron-release.yml`](.github/workflows/electron-release.yml)
+is the build and release pipeline of ShowTrak Server, Client and Timers. Each
+app's `build-and-draft-release.yml` calls it at `@main`, so a change here reaches
+every app, on every branch, with its next run. What runs is the file on this
+repository's `main`, not the copy in an app's `shared/` pin.
+
+A published release is never rebuilt or changed. A run for a version that is
+already out stops in its preflight job; to replace a release, publish a new
+version number.
+
+A pre-release number stops at 9. The preflight job refuses a release such as
+`3.38.0-beta.10`: on Windows the shortcuts of anyone on an earlier pre-release
+of that version would keep starting the old one, because the launcher orders
+`beta10` before `beta9`. After `3.38.0-beta.9` comes `3.38.1-beta.1`.
+
+To try a change to the workflow, push it on a branch here, point a throwaway
+branch of an app at that branch (`@branch` instead of `@main`) and run it with
+`release: none`, which builds without releasing.
 
 ## Suite status
 
