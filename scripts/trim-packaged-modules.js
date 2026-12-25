@@ -14,12 +14,16 @@
 //   among them) list theirs under `dependencies`, so the production prune keeps
 //   them: about 2.7 MB in ShowTrak Server and in ShowTrak Timers. A package only
 //   goes when every file in it is a declaration, a package.json, a licence or a
-//   readme.
+//   readme (as text: a `README.js` is something Node could load).
 //
 // - sqlite3's build inputs: deps/ (the SQLite source, a tarball of about 3 MB)
 //   and src/ (the addon's C++). node-gyp compiles the addon from them; the app
 //   loads only lib/ and build/Release/node_sqlite3.node. They go only when that
 //   addon is there.
+//
+// Nothing is reached through a link: a node_modules folder, a package or a
+// folder to remove that is a link to somewhere else is left alone, so that the
+// trim can only ever delete files of the staged app itself.
 //
 // This must not run before the rebuild: on ARM64 Linux the apps compile sqlite3
 // from exactly those files (rebuildConfig in their forge.config.ts), which is
@@ -28,7 +32,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const DECLARATION = /\.d\.[cm]?ts$/;
-const DOCUMENT = /^(licen[sc]e|readme)(\.[^.]+)?$/i;
+const DOCUMENT = /^(licen[sc]e|readme)(\.(md|markdown|txt))?$/i;
 
 /** Whether a package holds only type declarations: nothing Node could load or read. */
 function isTypeOnlyPackage(dir) {
@@ -53,6 +57,12 @@ function isTypeOnlyPackage(dir) {
   return declarations > 0;
 }
 
+/** Whether `target` is a folder of the app's own: there, and not a link to one elsewhere. */
+function isOwnDirectory(target) {
+  const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+  return stat !== undefined && stat.isDirectory();
+}
+
 function subdirectories(dir) {
   return fs
     .readdirSync(dir, { withFileTypes: true })
@@ -62,7 +72,7 @@ function subdirectories(dir) {
 
 /** Every package under a node_modules folder, those nested inside others included. */
 function listPackages(nodeModules, found = []) {
-  if (!fs.existsSync(nodeModules)) return found;
+  if (!isOwnDirectory(nodeModules)) return found;
   for (const name of subdirectories(nodeModules)) {
     if (name.startsWith('.')) continue;
     const dir = path.join(nodeModules, name);
@@ -96,7 +106,7 @@ function trimPackagedModules(buildPath) {
   const removed = [];
   let bytes = 0;
   const remove = (target) => {
-    if (!fs.existsSync(target)) return;
+    if (!isOwnDirectory(target)) return;
     bytes += sizeOf(target);
     fs.rmSync(target, { recursive: true, force: true });
     removed.push(path.relative(buildPath, target).split(path.sep).join('/'));

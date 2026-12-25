@@ -128,6 +128,39 @@ test('nothing inside an address or a title is read as a reference', () => {
   assert.deepEqual(check('[a](<my file.md> "Title")\n'), []);
 });
 
+test('an address in angle brackets may have spaces before it', () => {
+  assert.deepEqual(check('[site]( <https://example.com> )\n'), []);
+  assert.deepEqual(check('[doc]( <my file [1].md> "Title" )\n'), []);
+  assert.deepEqual(check('[site]( <> )\n'), ['1:7 Link has no address.']);
+  // Anywhere else, what follows a parenthesis in angle brackets is HTML or an
+  // address written out, and is not read.
+  assert.deepEqual(check('Press it (<kbd title="[x]">X</kbd>) twice.\n'), []);
+  assert.deepEqual(check('See the site (<https://e.com/a[1]>).\n'), []);
+});
+
+test('a title may hold a parenthesis, and an address has its own in pairs', () => {
+  assert.deepEqual(check('[a](https://e.com "see ) [b]")\n'), []);
+  assert.deepEqual(check('[a](https://e.com "see ( [b]")\n'), []);
+  assert.deepEqual(check("[a](https://e.com 'see ) [b]')\n"), []);
+  assert.deepEqual(check('[a](https://e.com (see [b]))\n'), []);
+  assert.deepEqual(check('[a](https://e.com "a \\" ) [b]")\n'), []);
+  assert.deepEqual(check('[a](<https://e.com/a) b> "see ) [b]")\n'), []);
+  // Such a link is checked like any other.
+  assert.deepEqual(check('[a](#nope "see ( [b]")\n'), [`1:4 ${NO_ANCHOR('nope')}`]);
+  assert.deepEqual(check('[a](<> "see ) [b]")\n'), ['1:4 Link has no address.']);
+  // What Markdown does not read as a link stays text, brackets and all.
+  assert.deepEqual(check('[a](https://e.com "title" [b])\n'), [`1:27 ${NOT_FOUND('b')}`]);
+});
+
+test('an escaped opening bracket leaves no link to check', () => {
+  assert.deepEqual(check('\\[example]()\n'), []);
+  assert.deepEqual(check('Call fn\\[0](x) and \\[a](#nowhere).\n'), []);
+  assert.deepEqual(check('No bracket before it](#nowhere) at all.\n'), []);
+  // With its bracket it is a link, whatever is escaped in its text.
+  assert.deepEqual(check('[\\[example\\]]()\n'), ['1:14 Link has no address.']);
+  assert.deepEqual(check('\\[a] [b](#nowhere)\n'), [`1:9 ${NO_ANCHOR('nowhere')}`]);
+});
+
 test('a link to a heading of the same file must find it', () => {
   const Document = '# ShowTrak Kit\n\n## Getting Started\n\nText.\n\n';
   assert.deepEqual(check(`${Document}[a](#getting-started) [b](#showtrak-kit) [c](#top)\n`), []);
@@ -158,6 +191,13 @@ test('heading anchors are GitHub’s', () => {
     ['## The <kbd>X</kbd> key', 'the-x-key'],
     ['## Trailing hashes ##', 'trailing-hashes'],
     ['## Café & Bar', 'café--bar'],
+    // A character reference is the character it stands for.
+    ['## Coffee &amp; Tea', 'coffee--tea'],
+    ['## Caf&#233; &#x26; Bar', 'café--bar'],
+    ['## &lt;video&gt; tags', 'video-tags'],
+    ['## The `&amp;` entity', 'the-amp-entity'],
+    ['## A \\&amp; B', 'a-amp-b'],
+    ['## Press (<kbd>X</kbd>) now', 'press-x-now'],
     ['###### Deep', 'deep'],
     ['Setext Title\n============', 'setext-title'],
     ['Setext Section\n--------------', 'setext-section'],
@@ -171,6 +211,9 @@ test('heading anchors are GitHub’s', () => {
     );
   }
   assert.deepEqual(check('## Café menu\n\n[a](#caf%C3%A9-menu)\n'), []);
+  assert.deepEqual(check('## Coffee &amp; Tea\n\n[a](#coffee-amp-tea)\n'), [
+    `3:4 ${NO_ANCHOR('coffee-amp-tea')}`,
+  ]);
   assert.equal(slugify('Hello, World! (v2.0)'), 'hello-world-v20');
 });
 
@@ -178,12 +221,34 @@ test('repeated headings are numbered, as on GitHub', () => {
   const Document = '## Usage\n\n## Usage\n\n## Usage\n\n';
   assert.deepEqual(check(`${Document}[a](#usage) [b](#usage-1) [c](#usage-2)\n`), []);
   assert.deepEqual(check(`${Document}[a](#usage-3)\n`), [`7:4 ${NO_ANCHOR('usage-3')}`]);
+  // A number that a heading already has is passed over, wherever that heading is.
+  const After = '## Usage\n\n## Usage\n\n## Usage-1\n\n';
+  assert.deepEqual(check(`${After}[a](#usage) [b](#usage-1) [c](#usage-1-1)\n`), []);
+  assert.deepEqual(check(`${After}[a](#usage-2)\n`), [`7:4 ${NO_ANCHOR('usage-2')}`]);
+  const Before = '## Usage-1\n\n## Usage\n\n## Usage\n\n';
+  assert.deepEqual(check(`${Before}[a](#usage) [b](#usage-1) [c](#usage-2)\n`), []);
+  assert.deepEqual(check(`${Before}[a](#usage-1-1)\n`), [`7:4 ${NO_ANCHOR('usage-1-1')}`]);
 });
 
 test('an HTML anchor is a place to link to', () => {
   assert.deepEqual(check('<a id="install"></a>\n\n[a](#install)\n'), []);
   assert.deepEqual(check('<a name="Install"></a>\n\n[a](#install)\n'), []);
   assert.deepEqual(check('<h2 id="custom">Title</h2>\n\n[a](#custom)\n'), []);
+});
+
+test('a heading inside a quote is a place to link to', () => {
+  assert.deepEqual(check('> ## Usage\n\n[a](#usage)\n'), []);
+  assert.deepEqual(check('>## Tight\n\n[a](#tight)\n'), []);
+  assert.deepEqual(check('> > ### Deep *down*\n\n[a](#deep-down)\n'), []);
+  assert.deepEqual(check('> Setext\n> ------\n\n[a](#setext)\n'), []);
+  // An underline belongs to the line above it only at the same depth.
+  assert.deepEqual(check('> one\n> > two\n> > ===\n\n[a](#two) [b](#one)\n'), [
+    `5:14 ${NO_ANCHOR('one')}`,
+  ]);
+  // In a quoted fence it is code still.
+  assert.deepEqual(check('> ```sh\n> # install\n> ```\n\n[a](#install)\n'), [
+    `5:4 ${NO_ANCHOR('install')}`,
+  ]);
 });
 
 test('code is not read: fenced, inline, or a heading-like line inside a fence', () => {

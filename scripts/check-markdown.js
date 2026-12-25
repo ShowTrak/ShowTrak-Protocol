@@ -23,7 +23,9 @@
 //
 // It reads the files line by line rather than parsing Markdown in full. Fenced
 // code, inline code, HTML tags and HTML comments are left out; a reference or a
-// link has to be on one line to be seen (one that wraps is not reported).
+// link has to be on one line to be seen (one that wraps is not reported). Code
+// that is only indented is not told from text, so a bracket in it is read as a
+// reference: put the code in a fence.
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -52,9 +54,20 @@ const TASK_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s/;
 const ATX_HEADING = /^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
 const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/;
 const HTML_ANCHOR = /<[^>]+\s(?:id|name)\s*=\s*["']?([^"'\s>]+)["']?/gi;
-// Not straight after `(`: there `<...>` is a link's address, `[text](<a b.md>)`.
-const HTML_TAG = /(?<!\()<\/?[A-Za-z][^<>]*>/g;
-const AUTOLINK = /(?<!\()<[A-Za-z][A-Za-z0-9+.-]*:[^<>\s]*>/g;
+// Not where an inline link's address starts: there `<...>` is the address,
+// `[text](<a b.md>)`, with or without spaces before it.
+const HTML_TAG = /(?<!\]\([ \t]*)<\/?[A-Za-z][^<>]*>/g;
+const AUTOLINK = /(?<!\]\([ \t]*)<[A-Za-z][A-Za-z0-9+.-]*:[^<>\s]*>/g;
+// The `>` markers of a quote, as many as it is deep.
+const QUOTE_MARKERS = /^(?: {0,3}> ?)+/;
+// A character reference, `&amp;` or `&#233;`. Inline code and an escape are
+// matched only to be stepped over: `&amp;` in code, or after a backslash, is
+// those five characters.
+const REFERENCE =
+  /(`+).*?[^`]\1(?!`)|\\.|&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z][A-Za-z0-9]*));/g;
+// The named ones people type in a heading. GitHub knows every HTML name; one
+// that is not here is read as written.
+const NAMED_REFERENCES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
 // Labels that are comments by convention: `[//]: # (a note)`.
 const COMMENT_LABELS = new Set(['//']);
 
@@ -106,13 +119,25 @@ function readLines(text) {
   return { lines, prose };
 }
 
+/** Character references as the characters they stand for: `&amp;` is `&`. */
+function decodeReferences(text) {
+  return text.replace(REFERENCE, (whole, _code, decimal, hex, name) => {
+    if (name) return NAMED_REFERENCES[name] ?? whole;
+    if (!decimal && !hex) return whole;
+    const point = decimal ? Number(decimal) : Number.parseInt(hex, 16);
+    const valid = point > 0 && point <= 0x10ffff && (point < 0xd800 || point > 0xdfff);
+    return valid ? String.fromCodePoint(point) : '\ufffd';
+  });
+}
+
 /** The text of a heading as it is read: no emphasis, code, link or HTML syntax. */
 function headingText(source) {
-  return source
+  const text = source
     .replace(HTML_TAG, '')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]*)\]\[[^\]]*\]/g, '$1')
+    .replace(/\[([^\]]*)\]\[[^\]]*\]/g, '$1');
+  return decodeReferences(text)
     .replace(/[`*~[\]]/g, '')
     .replace(/\\(.)/g, '$1')
     .trim();
@@ -121,23 +146,38 @@ function headingText(source) {
 /** Every anchor a `#fragment` link in this file may point at. */
 function collectAnchors(lines) {
   const anchors = new Set(['top']);
-  const seen = new Map();
+  // GitHub's numbering: a name that is taken, by a heading or by the number
+  // given to an earlier one, gets the next number of its own.
+  const numbered = new Map();
+  const unique = (slug) => {
+    let anchor = slug;
+    while (numbered.has(anchor)) {
+      numbered.set(slug, numbered.get(slug) + 1);
+      anchor = `${slug}-${numbered.get(slug)}`;
+    }
+    numbered.set(anchor, 0);
+    return anchor;
+  };
   const addHeading = (source) => {
     // GitHub keeps an underscore inside a word and drops one that marks
     // emphasis, so both readings are accepted.
     const text = headingText(source);
     for (const reading of new Set([text, text.replace(/_/g, '')])) {
-      const slug = slugify(reading);
-      const count = seen.get(slug) ?? 0;
-      seen.set(slug, count + 1);
-      anchors.add(count === 0 ? slug : `${slug}-${count}`);
+      anchors.add(unique(slugify(reading)));
     }
   };
+  // A heading may be inside a quote: it is read without the quote's markers.
+  const unquote = (line) => {
+    const markers = QUOTE_MARKERS.exec(line)?.[0] ?? '';
+    return { depth: markers.split('>').length - 1, text: line.slice(markers.length) };
+  };
   lines.forEach((line, index) => {
-    const atx = ATX_HEADING.exec(line);
+    const { depth, text } = unquote(line);
+    const atx = ATX_HEADING.exec(text);
     if (atx) addHeading(atx[1]);
-    else if (index > 0 && SETEXT_UNDERLINE.test(line) && lines[index - 1].trim() !== '') {
-      addHeading(lines[index - 1]);
+    else if (index > 0 && SETEXT_UNDERLINE.test(text)) {
+      const above = unquote(lines[index - 1]);
+      if (above.depth === depth && above.text.trim() !== '') addHeading(above.text);
     }
     for (const match of line.matchAll(HTML_ANCHOR)) anchors.add(match[1].toLowerCase());
   });
@@ -151,19 +191,67 @@ function isEscaped(line, index) {
   return backslashes % 2 === 1;
 }
 
-/** Where an inline link's `(address "title")` ends, or -1 when it does not on this line. */
-function closingParenthesis(line, open) {
+/** Whether the `]` at `close` has its `[`: without one, as in `\[text](x)`, it is text. */
+function hasOpeningBracket(line, close) {
   let depth = 0;
-  for (let index = open; index < line.length; index += 1) {
+  for (let index = close - 1; index >= 0; index -= 1) {
     const char = line[index];
-    if (char === '\\') index += 1;
-    else if (char === '(') depth += 1;
-    else if (char === ')') {
-      depth -= 1;
-      if (depth === 0) return index;
+    if ((char !== '[' && char !== ']') || isEscaped(line, index)) continue;
+    if (char === ']') depth += 1;
+    else if (depth === 0) return true;
+    else depth -= 1;
+  }
+  return false;
+}
+
+/**
+ * Where an inline link's `(address "title")` ends, or -1 when what `open`
+ * starts is not one on this line. The address is in angle brackets, or runs to
+ * the first space with its parentheses in pairs. The title, after a space, is
+ * in double quotes, single quotes or parentheses: a `)` inside it ends nothing.
+ */
+function closingParenthesis(line, open) {
+  const afterSpaces = (from) => {
+    let index = from;
+    while (line[index] === ' ' || line[index] === '\t') index += 1;
+    return index;
+  };
+  // The place after the next `closer` that is not escaped, or -1.
+  const after = (closer, from) => {
+    for (let index = from; index < line.length; index += 1) {
+      if (line[index] === '\\') index += 1;
+      else if (line[index] === closer) return index + 1;
+    }
+    return -1;
+  };
+
+  let index = afterSpaces(open + 1);
+  if (line[index] === '<') {
+    index = after('>', index + 1);
+    if (index === -1) return -1;
+  } else {
+    let depth = 0;
+    for (; index < line.length; index += 1) {
+      const char = line[index];
+      if (char === '\\') index += 1;
+      else if (char === ' ' || char === '\t') break;
+      else if (char === '(') depth += 1;
+      else if (char === ')') {
+        if (depth === 0) break;
+        depth -= 1;
+      }
     }
   }
-  return -1;
+
+  const title = afterSpaces(index);
+  const closer = title > index ? { '"': '"', "'": "'", '(': ')' }[line[title]] : undefined;
+  index = title;
+  if (closer) {
+    index = after(closer, title + 1);
+    if (index === -1) return -1;
+    index = afterSpaces(index);
+  }
+  return line[index] === ')' ? index : -1;
 }
 
 /** The address in `address "title"`: the part before the title. */
@@ -188,6 +276,7 @@ function scanInlineLinks(line, found) {
   for (const match of line.matchAll(/\]\(/g)) {
     const open = match.index + 1;
     if (match.index < from || isEscaped(line, match.index)) continue;
+    if (!hasOpeningBracket(line, match.index)) continue;
     const close = closingParenthesis(line, open);
     if (close === -1) continue;
     found(open + 1, linkAddress(line.slice(open + 1, close)));
