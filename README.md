@@ -370,6 +370,11 @@ A published release is never rebuilt or changed. A run for a version that is
 already out stops in its preflight job; to replace a release, publish a new
 version number.
 
+A pre-release number stops at 9. The preflight job refuses a release such as
+`3.38.0-beta.10`: on Windows the shortcuts of anyone on an earlier pre-release
+of that version would keep starting the old one, because the launcher orders
+`beta10` before `beta9`. After `3.38.0-beta.9` comes `3.38.1-beta.1`.
+
 To try a change to the workflow, push it on a branch here, point a throwaway
 branch of an app at that branch (`@branch` instead of `@main`) and run it with
 `release: none`, which builds without releasing.

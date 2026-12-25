@@ -741,12 +741,14 @@ test(
 /**
  * Runs the preflight check in a scratch app repository at `Version`, against a
  * GitHub in the given state. `Tag: 'here'` or `'elsewhere'` puts the version's
- * tag on this commit or on another one.
+ * tag on this commit or on another one. `Says` is what the checked-out
+ * package.json says instead, for a version that needs no history of its own.
  */
 function Preflight(
   t,
   {
     Version = '1.2.0-beta.2',
+    Says = null,
     Mode = 'publish',
     Part = 'server',
     Tag = null,
@@ -757,6 +759,11 @@ function Preflight(
 ) {
   const Dir = TempDir(t);
   const Head = AppRepo(Dir, Version, { Pinned });
+  if (Says) {
+    const File = path.join(Dir, 'package.json');
+    const Package = JSON.parse(fs.readFileSync(File, 'utf8'));
+    fs.writeFileSync(File, `${JSON.stringify({ ...Package, version: Says }, null, 2)}\n`);
+  }
   const Sha = { here: Head, elsewhere: 'b'.repeat(40) }[Tag];
   const Gh = Helper.fakeGh(path.join(Dir, '.gh'), {
     tag: Sha ? { name: `v${Version}`, sha: Sha } : null,
@@ -959,6 +966,159 @@ test(
     }
   }
 );
+
+// --- pre-release numbers ---------------------------------------------------------------
+//
+// Squirrel's launcher, which is what the Windows shortcuts run, starts the
+// app-<version> folder that sorts last, and it compares the pre-release part
+// as text with the dots taken out: "beta10" comes before "beta9". Someone
+// updated from pre-release 9 to 10 would keep starting 9, which then says it
+// is up to date. So the preflight refuses a pre-release number of 10 or more.
+
+const PREFLIGHT_STEP = 'Check that this version can be released from this commit';
+
+/** The verdict of the step's own rule on each version, from one run of bash. */
+function PrereleaseVerdicts(t, Versions) {
+  const Script = Helper.runScript(Helper.stepNamed(Job('preflight'), PREFLIGHT_STEP));
+  const Rule = /^prerelease_number_of_10_or_more\(\) \{\n[\s\S]*?\n\}$/m.exec(Script);
+  assert.ok(Rule, 'the preflight step has no prerelease_number_of_10_or_more function');
+  for (const Version of Versions) assert.match(Version, /^[0-9A-Za-z.+-]+$/);
+  const Run = Helper.runStep(
+    [
+      Rule[0],
+      `for version in ${Versions.map((Version) => `'${Version}'`).join(' ')}; do`,
+      '  if prerelease_number_of_10_or_more "$version"; then echo "refused"; else echo "passed"; fi',
+      'done',
+      '',
+    ].join('\n'),
+    { cwd: TempDir(t) }
+  );
+  assert.equal(Run.status, 0, Run.output);
+  const Lines = Run.stdout.trim().split('\n');
+  assert.equal(Lines.length, Versions.length, Run.output);
+  return Object.fromEntries(Versions.map((Version, Index) => [Version, Lines[Index]]));
+}
+
+test(
+  'a pre-release number of 10 or more is told from every version that is fine',
+  { skip: CANNOT_RUN },
+  (t) => {
+    const Refused = [
+      '3.38.0-beta.10',
+      '3.38.0-rc.12',
+      '2.0.2-beta.100',
+      '3.38.0-beta.11',
+      '3.38.0-beta.99',
+      // The number does not have to come last, or stand alone: Squirrel reads
+      // all three of these as "beta10...".
+      '3.38.0-beta.10.1',
+      '3.38.0-beta10',
+      '3.38.0-10',
+      '1.0.0-alpha.beta.11',
+      // Build metadata is not part of the pre-release, and does not hide it.
+      '3.38.0-beta.10+5',
+      '3.38.0-beta.10+build.1',
+    ];
+    const Fine = [
+      '3.38.0-beta.9',
+      '3.38.0-beta.1',
+      '3.38.0-rc.9',
+      '3.38.0-9',
+      // The version itself may be any size: it is compared as numbers.
+      '3.38.10-beta.1',
+      '10.0.0-beta.1',
+      '12.34.56-beta.9',
+      '100.200.300-rc.1',
+      // A stable version has no pre-release part.
+      '3.38.0',
+      '3.38.10',
+      '10.20.30',
+      // Several small numbers are still small numbers.
+      '3.38.0-beta.1.2',
+      '3.38.0-beta.9.9',
+      // Build metadata is not looked at, whatever is in it.
+      '3.38.0-beta.9+build.11',
+      '3.38.0-beta.9+20261225',
+      '3.38.0+20261225',
+      '3.38.0+build-12',
+    ];
+    const Verdicts = PrereleaseVerdicts(t, [...Refused, ...Fine]);
+    assert.deepEqual(
+      Verdicts,
+      Object.fromEntries([
+        ...Refused.map((Version) => [Version, 'refused']),
+        ...Fine.map((Version) => [Version, 'passed']),
+      ])
+    );
+  }
+);
+
+test(
+  'a release with a pre-release number of 10 or more is refused, with what to do',
+  { skip: CANNOT_RUN },
+  (t) => {
+    const Cases = [
+      ['3.38.0-beta.10', '3.38.1-beta.1'],
+      ['3.38.0-rc.12', '3.38.1-rc.1'],
+      ['2.0.2-beta.100', '2.0.3-beta.1'],
+      // No word to carry over: the example says beta.
+      ['3.38.9-10', '3.38.10-beta.1'],
+    ];
+    for (const [Version, Next] of Cases) {
+      for (const Mode of ['draft', 'publish']) {
+        const Run = Preflight(t, { Says: Version, Mode });
+        assert.equal(Run.status, 1, `${Version} ${Mode}: ${Run.output}`);
+        assert.ok(
+          Run.output.includes(
+            `::error::Version ${Version} has a pre-release number of 10 or more. ` +
+              'On Windows the shortcuts of anyone on an earlier pre-release of this version would keep starting the old one ' +
+              "(Squirrel's launcher orders beta10 before beta9). " +
+              `After pre-release 9, move to the next version number, for example ${Next}.\n`
+          ),
+          `${Version} ${Mode}: ${Run.output}`
+        );
+        // The other checks are still made, so one run names everything wrong.
+        assert.deepEqual(Run.Gh.calls(), [
+          `api repos/${REPO}/commits/tags/v${Version}`,
+          `api repos/${REPO}/releases/tags/v${Version}`,
+        ]);
+      }
+    }
+    // Said along with whatever else is wrong, not instead of it.
+    const Both = Preflight(t, {
+      Says: '3.38.0-beta.10',
+      Github: { release: Published('3.38.0-beta.10') },
+    });
+    assert.equal(Both.status, 1, Both.output);
+    assert.match(Both.output, /has a pre-release number of 10 or more/);
+    assert.match(Both.output, /v3\.38\.0-beta\.10 is already published/);
+  }
+);
+
+test(
+  'pre-release 9, a version number of 10 or more and a stable version are released',
+  { skip: CANNOT_RUN },
+  (t) => {
+    for (const Version of ['3.38.0-beta.9', '3.38.10-beta.1', '3.38.0', '10.0.0-beta.1']) {
+      for (const Mode of ['draft', 'publish']) {
+        const Run = Preflight(t, { Says: Version, Mode });
+        assert.equal(Run.status, 0, `${Version} ${Mode}: ${Run.output}`);
+        assert.doesNotMatch(Run.output, /pre-release number/);
+        assert.ok(Run.output.includes(`v${Version} is not published yet.`), Run.output);
+      }
+    }
+  }
+);
+
+test('a build-only run is not held to the pre-release number', { skip: CANNOT_RUN }, (t) => {
+  for (const Mode of ['none', '']) {
+    const Run = Preflight(t, { Says: '3.38.0-beta.10', Mode });
+    assert.equal(Run.status, 0, Run.output);
+    assert.match(Run.output, /Build only: nothing is released/);
+    assert.doesNotMatch(Run.output, /pre-release number/);
+    assert.deepEqual(Run.Gh.calls(), []);
+  }
+});
 
 // --- the macOS updater manifest -----------------------------------------------------
 
