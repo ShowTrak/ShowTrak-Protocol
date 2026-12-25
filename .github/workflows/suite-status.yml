@@ -1,0 +1,61 @@
+name: Suite status
+
+# Every hour: looks through the GitHub Actions history of every public ShowTrak
+# repository for a workflow that is failing, a schedule that has stopped or a
+# workflow that is switched off, and publishes what it finds on the ci-status
+# branch of this repository (README.md for people, status.json for programs).
+# The checking is .github/scripts/suite-status.js.
+#
+# It reports and does not fail. The answer is on the ci-status branch, not in
+# this workflow's own result: a red suite must not also mean a failure email
+# from here every hour. If the check itself cannot run, nothing is published
+# and the date on the ci-status branch stops moving, which is the sign.
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: suite-status
+  cancel-in-progress: true
+
+jobs:
+  status:
+    name: Check every repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # --public-only: this repository is public, and so is what it publishes.
+      - name: Check
+        id: check
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/suite-status.js --public-only --out "$RUNNER_TEMP/status"
+
+      # One commit, replaced every hour: the branch is a noticeboard, not a
+      # history. (What failed when is in each repository's own run history.)
+      - name: Publish on the ci-status branch
+        if: steps.check.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: ${{ runner.temp }}/status
+        run: |
+          git init --quiet --initial-branch ci-status
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md status.json
+          git commit --quiet --message "Suite status at $(date -u '+%Y-%m-%d %H:%M') UTC"
+          git push --quiet --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ci-status
