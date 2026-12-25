@@ -98,6 +98,18 @@ export interface ElevationStatus {
   Busy: boolean;
 }
 
+/**
+ * What ShowTrak Client itself has sent and received since it started, in bytes
+ * (Client 3.32.0+). Running totals: a rate is the difference between two of
+ * these over the time between them.
+ */
+export interface NetworkUsage {
+  /** When the totals were read: ms on a clock that only runs forwards, not a date. */
+  At: number;
+  Received: number;
+  Sent: number;
+}
+
 /** Everything the config window needs to paint its first frame (`Loaded`). */
 export interface LoadedSnapshot {
   Profile: ClientProfile;
@@ -148,6 +160,8 @@ export interface InvokeMap {
    * itself, with the rights it is about to give up.
    */
   'Elevation:Remove': { Args: []; Result: IpcResult<ElevationStatus> };
+  /** What this app has sent and received so far. The config window asks once a second. */
+  'Network:Usage': { Args: []; Result: IpcResult<NetworkUsage> };
 }
 
 /** The config window's invoke allowlist (INVOKE_CHANNELS in src/preload.ts). */
@@ -197,6 +211,8 @@ export interface ClientPreloadAPI {
   InstallAdministratorHelper(): Promise<IpcResult<ElevationStatus>>;
   /** Remove the administrator helper (asks for approval at this machine). */
   RemoveAdministratorHelper(): Promise<IpcResult<ElevationStatus>>;
+  /** What this app has sent and received since it started. */
+  GetNetworkUsage(): Promise<IpcResult<NetworkUsage>>;
   OnElevationStatus(callback: (status: ElevationStatus) => void): Unsubscribe;
   OnAppUpdateStatus(callback: (status: AppUpdateStatus) => void): Unsubscribe;
   OnProcessMonitorStatus(callback: (status: ProcessMonitorStatus) => void): Unsubscribe;
@@ -224,6 +240,7 @@ export interface ClientPreloadChannels {
   SetTerminalAllowed: 'Terminal:SetAllowed';
   InstallAdministratorHelper: 'Elevation:Install';
   RemoveAdministratorHelper: 'Elevation:Remove';
+  GetNetworkUsage: 'Network:Usage';
   OnElevationStatus: 'ElevationStatus';
   OnAppUpdateStatus: 'AppUpdate:Status';
   OnProcessMonitorStatus: 'ProcessMonitorStatus';
