@@ -257,15 +257,7 @@ test('the isolated suite sees an empty home on every platform', () => {
   });
 });
 
-test('the isolated suite runs one file at a time, and passes extra arguments on', () => {
-  assert.deepEqual(Isolated.testArgs(['test/db.test.js']), [
-    '--test',
-    '--test-concurrency=1',
-    '--test-timeout=60000',
-    '--test-force-exit',
-    'test/db.test.js',
-  ]);
-});
+// The rest of that script has a spec of its own: run-isolated-tests.spec.js.
 
 // --- dev ----------------------------------------------------------------------
 
