@@ -234,6 +234,12 @@ if (group === 'api') {
     if (state.tag && state.tag.name === match[1]) done(JSON.stringify({ sha: state.tag.sha }));
     die('gh: No commit found for the ref ' + match[1] + ' (HTTP 422)');
   }
+  if ((match = /^repos\/[^/]+\/[^/]+\/git\/matching-refs\/tags\/(.+)\?per_page=100$/.exec(route))) {
+    // Every tag that starts with that text, and an empty list when none does.
+    const names = [...state.tags, ...(state.tag ? [state.tag.name] : [])];
+    const found = [...new Set(names)].filter((name) => name.startsWith(match[1]));
+    done(JSON.stringify(found.map((name) => ({ ref: 'refs/tags/' + name }))));
+  }
   if ((match = /^repos\/[^/]+\/[^/]+\/releases\/tags\/(.+)$/.exec(route))) {
     // Only a published release is found by its tag: a draft is not visible here.
     const release = state.release;
@@ -375,6 +381,8 @@ function fakeGh(dir, initial = {}) {
   write({
     release: null,
     tag: null,
+    // The tags of earlier releases, as the app's repository in the specs has them.
+    tags: ['v1.1.0', 'v1.2.0-beta.1'],
     immutable: false,
     pinStatus: 'behind',
     failNext: 0,

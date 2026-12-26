@@ -370,10 +370,19 @@ A published release is never rebuilt or changed. A run for a version that is
 already out stops in its preflight job; to replace a release, publish a new
 version number.
 
-A pre-release number stops at 9. The preflight job refuses a release such as
-`3.38.0-beta.10`: on Windows the shortcuts of anyone on an earlier pre-release
-of that version would keep starting the old one, because the launcher orders
-`beta10` before `beta9`. After `3.38.0-beta.9` comes `3.38.1-beta.1`.
+Pre-releases are numbered with two digits and no dot: `3.39.0-beta01`,
+`3.39.0-beta02`, up to `3.39.0-beta99`. On Windows the shortcuts start the
+pre-release that comes last as text, so `beta10` has to follow `beta09`: after
+`beta9` it would be taken for the older one. The dot has to go because
+`3.39.0-beta.01` is not a valid version, and npm quietly turns it into
+`3.39.0-beta.1`. Set the version by its full name
+(`npm version 3.39.0-beta02 --no-git-tag-version`): `npm version prerelease`
+does not count up in this spelling.
+
+A version that began as `3.38.0-beta.1` keeps that spelling, up to
+`3.38.0-beta.9`. The two are never mixed within one version: Windows would not
+install `3.38.0-beta01` over `3.38.0-beta.8`. The preflight job looks at the
+version's earlier releases and refuses a number that would not come after them.
 
 To try a change to the workflow, push it on a branch here, point a throwaway
 branch of an app at that branch (`@branch` instead of `@main`) and run it with

@@ -821,6 +821,7 @@ test('a version that is not out yet may be released', { skip: CANNOT_RUN }, (t) 
     assert.deepEqual(Run.Gh.calls(), [
       `api repos/${REPO}/commits/tags/v1.2.0-beta.2`,
       `api repos/${REPO}/releases/tags/v1.2.0-beta.2`,
+      `api repos/${REPO}/git/matching-refs/tags/v1.2.0-?per_page=100`,
     ]);
   }
 });
@@ -972,151 +973,143 @@ test(
 //
 // Squirrel's launcher, which is what the Windows shortcuts run, starts the
 // app-<version> folder that sorts last, and it compares the pre-release part
-// as text with the dots taken out: "beta10" comes before "beta9". Someone
-// updated from pre-release 9 to 10 would keep starting 9, which then says it
-// is up to date. So the preflight refuses a pre-release number of 10 or more.
+// as text with the dots taken out: "beta10" comes before "beta9", but after
+// "beta09". So a pre-release is numbered beta01, beta02 ... beta99, and has to
+// come after the earlier ones of its version in that order. The chains marked
+// "measured" were installed and updated on Windows in December 2026.
 
-const PREFLIGHT_STEP = 'Check that this version can be released from this commit';
+const SPELLING = /number a pre-release with two digits and no dot, for example (\S+)\. /;
+const ORDER =
+  /would not come after (\S+) on Windows, .* or move to the next version number, for example (\S+)\.\n/;
 
-/** The verdict of the step's own rule on each version, from one run of bash. */
-function PrereleaseVerdicts(t, Versions) {
-  const Script = Helper.runScript(Helper.stepNamed(Job('preflight'), PREFLIGHT_STEP));
-  const Rule = /^prerelease_number_of_10_or_more\(\) \{\n[\s\S]*?\n\}$/m.exec(Script);
-  assert.ok(Rule, 'the preflight step has no prerelease_number_of_10_or_more function');
-  for (const Version of Versions) assert.match(Version, /^[0-9A-Za-z.+-]+$/);
-  const Run = Helper.runStep(
-    [
-      Rule[0],
-      `for version in ${Versions.map((Version) => `'${Version}'`).join(' ')}; do`,
-      '  if prerelease_number_of_10_or_more "$version"; then echo "refused"; else echo "passed"; fi',
-      'done',
-      '',
-    ].join('\n'),
-    { cwd: TempDir(t) }
-  );
-  assert.equal(Run.status, 0, Run.output);
-  const Lines = Run.stdout.trim().split('\n');
-  assert.equal(Lines.length, Versions.length, Run.output);
-  return Object.fromEntries(Versions.map((Version, Index) => [Version, Lines[Index]]));
-}
+/** Preflight for a version, in an app that has released these versions before. */
+const AfterReleases = (t, Version, Released, Mode = 'publish') =>
+  Preflight(t, {
+    Says: Version,
+    Mode,
+    Github: { tags: Released.map((Earlier) => `v${Earlier}`) },
+  });
 
-test(
-  'a pre-release number of 10 or more is told from every version that is fine',
-  { skip: CANNOT_RUN },
-  (t) => {
-    const Refused = [
-      '3.38.0-beta.10',
-      '3.38.0-rc.12',
-      '2.0.2-beta.100',
-      '3.38.0-beta.11',
-      '3.38.0-beta.99',
-      // The number does not have to come last, or stand alone: Squirrel reads
-      // all three of these as "beta10...".
-      '3.38.0-beta.10.1',
-      '3.38.0-beta10',
-      '3.38.0-10',
-      '1.0.0-alpha.beta.11',
-      // Build metadata is not part of the pre-release, and does not hide it.
-      '3.38.0-beta.10+5',
-      '3.38.0-beta.10+build.1',
-    ];
-    const Fine = [
-      '3.38.0-beta.9',
-      '3.38.0-beta.1',
-      '3.38.0-rc.9',
-      '3.38.0-9',
-      // The version itself may be any size: it is compared as numbers.
-      '3.38.10-beta.1',
-      '10.0.0-beta.1',
-      '12.34.56-beta.9',
-      '100.200.300-rc.1',
-      // A stable version has no pre-release part.
-      '3.38.0',
-      '3.38.10',
-      '10.20.30',
-      // Several small numbers are still small numbers.
-      '3.38.0-beta.1.2',
-      '3.38.0-beta.9.9',
-      // Build metadata is not looked at, whatever is in it.
-      '3.38.0-beta.9+build.11',
-      '3.38.0-beta.9+20261225',
-      '3.38.0+20261225',
-      '3.38.0+build-12',
-    ];
-    const Verdicts = PrereleaseVerdicts(t, [...Refused, ...Fine]);
-    assert.deepEqual(
-      Verdicts,
-      Object.fromEntries([
-        ...Refused.map((Version) => [Version, 'refused']),
-        ...Fine.map((Version) => [Version, 'passed']),
-      ])
-    );
+test('pre-releases counted with two digits are released, in order', { skip: CANNOT_RUN }, (t) => {
+  // Measured: every update was installed, and the shortcut started it.
+  const Chain = [
+    '3.38.0-beta.8',
+    '3.39.0-beta01',
+    '3.39.0-beta02',
+    '3.39.0-beta09',
+    '3.39.0-beta10',
+    '3.39.0-beta99',
+    '3.39.0',
+    '3.40.0-beta01',
+  ];
+  // (The first one is what was already out.)
+  Chain.slice(1).forEach((Version, Index) => {
+    const Run = AfterReleases(t, Version, Chain.slice(0, Index + 1));
+    assert.equal(Run.status, 0, `${Version}: ${Run.output}`);
+    assert.ok(Run.output.includes(`v${Version} is not published yet.`), Run.output);
+  });
+  for (const Version of ['3.39.0-rc01', '3.39.0-alpha12', '10.0.0-beta01', '3.38.10-beta01']) {
+    assert.equal(AfterReleases(t, Version, ['3.38.0']).status, 0, Version);
   }
-);
+  // Another word follows when it comes later as text, which rc after beta does.
+  assert.equal(AfterReleases(t, '3.39.0-rc01', ['3.39.0-beta10']).status, 0);
+});
 
 test(
-  'a release with a pre-release number of 10 or more is refused, with what to do',
+  'a pre-release in another spelling is refused, with the right one',
   { skip: CANNOT_RUN },
   (t) => {
     const Cases = [
-      ['3.38.0-beta.10', '3.38.1-beta.1'],
-      ['3.38.0-rc.12', '3.38.1-rc.1'],
-      ['2.0.2-beta.100', '2.0.3-beta.1'],
+      ['3.39.0-beta.1', '3.39.0-beta01'],
+      ['3.39.0-beta.10', '3.39.0-beta10'],
+      // Not a valid version. npm would publish it as beta.1.
+      ['3.39.0-beta.01', '3.39.0-beta01'],
+      ['3.39.0-beta1', '3.39.0-beta01'],
+      ['3.39.0-rc.12', '3.39.0-rc12'],
+      ['3.39.0-beta', '3.39.0-beta01'],
+      ['3.39.0-beta00', '3.39.0-beta01'],
+      ['3.39.0-beta100', '3.39.0-beta01'],
+      ['3.39.0-beta01.2', '3.39.0-beta01'],
       // No word to carry over: the example says beta.
-      ['3.38.9-10', '3.38.10-beta.1'],
+      ['3.39.0-10', '3.39.0-beta01'],
+      // Build metadata is not part of the pre-release, and does not hide it.
+      ['3.39.0-beta.2+build.11', '3.39.0-beta02'],
     ];
-    for (const [Version, Next] of Cases) {
+    for (const [Version, Right] of Cases) {
       for (const Mode of ['draft', 'publish']) {
-        const Run = Preflight(t, { Says: Version, Mode });
+        const Run = AfterReleases(t, Version, ['3.38.0', '3.38.0-beta.9'], Mode);
         assert.equal(Run.status, 1, `${Version} ${Mode}: ${Run.output}`);
-        assert.ok(
-          Run.output.includes(
-            `::error::Version ${Version} has a pre-release number of 10 or more. ` +
-              'On Windows the shortcuts of anyone on an earlier pre-release of this version would keep starting the old one ' +
-              "(Squirrel's launcher orders beta10 before beta9). " +
-              `After pre-release 9, move to the next version number, for example ${Next}.\n`
-          ),
-          `${Version} ${Mode}: ${Run.output}`
-        );
-        // The other checks are still made, so one run names everything wrong.
-        assert.deepEqual(Run.Gh.calls(), [
-          `api repos/${REPO}/commits/tags/v${Version}`,
-          `api repos/${REPO}/releases/tags/v${Version}`,
-        ]);
+        assert.equal(SPELLING.exec(Run.output)?.[1], Right, `${Version}: ${Run.output}`);
+        assert.doesNotMatch(Run.output, ORDER);
       }
     }
-    // Said along with whatever else is wrong, not instead of it.
-    const Both = Preflight(t, {
-      Says: '3.38.0-beta.10',
-      Github: { release: Published('3.38.0-beta.10') },
-    });
-    assert.equal(Both.status, 1, Both.output);
-    assert.match(Both.output, /has a pre-release number of 10 or more/);
-    assert.match(Both.output, /v3\.38\.0-beta\.10 is already published/);
+    // The old spelling does not come back once a version has used the new one.
+    const Mixed = AfterReleases(t, '3.39.0-rc.1', ['3.39.0-beta01']);
+    assert.equal(Mixed.status, 1, Mixed.output);
+    assert.equal(SPELLING.exec(Mixed.output)?.[1], '3.39.0-rc01', Mixed.output);
   }
 );
 
 test(
-  'pre-release 9, a version number of 10 or more and a stable version are released',
+  'a version that began with beta.1 keeps that spelling, up to beta.9',
   { skip: CANNOT_RUN },
   (t) => {
-    for (const Version of ['3.38.0-beta.9', '3.38.10-beta.1', '3.38.0', '10.0.0-beta.1']) {
-      for (const Mode of ['draft', 'publish']) {
-        const Run = Preflight(t, { Says: Version, Mode });
-        assert.equal(Run.status, 0, `${Version} ${Mode}: ${Run.output}`);
-        assert.doesNotMatch(Run.output, /pre-release number/);
-        assert.ok(Run.output.includes(`v${Version} is not published yet.`), Run.output);
-      }
+    const Eight = [1, 2, 3, 4, 5, 6, 7, 8].map((Number) => `3.38.0-beta.${Number}`);
+    const Nine = [...Eight, '3.38.0-beta.9'];
+    assert.equal(AfterReleases(t, '3.38.0-beta.9', Eight).status, 0);
+    assert.equal(AfterReleases(t, '3.38.0', Nine).status, 0);
+    // Measured: 90 and 91 do come after 9 on Windows.
+    assert.equal(AfterReleases(t, '3.38.0-beta.90', Nine).status, 0);
+
+    const Cases = [
+      // Measured: the update went in, and the shortcut kept starting beta.9.
+      ['3.38.0-beta.10', Nine, '3.38.0-beta.9'],
+      // Measured: Windows did not install it at all.
+      ['3.38.0-beta01', Nine, '3.38.0-beta.9'],
+      ['3.38.0-beta09', Eight, '3.38.0-beta.8'],
+    ];
+    for (const [Version, Released, Newer] of Cases) {
+      const Run = AfterReleases(t, Version, Released);
+      assert.equal(Run.status, 1, `${Version}: ${Run.output}`);
+      assert.deepEqual(ORDER.exec(Run.output)?.slice(1), [Newer, '3.38.1-beta01'], Run.output);
+      assert.doesNotMatch(Run.output, SPELLING);
     }
   }
 );
 
+test('a pre-release number does not go back', { skip: CANNOT_RUN }, (t) => {
+  const Released = ['3.39.9-beta01', '3.39.9-beta03', '3.39.9-beta02'];
+  const Run = AfterReleases(t, '3.39.9-beta02', ['3.39.9-beta01', '3.39.9-beta03']);
+  assert.equal(Run.status, 1, Run.output);
+  assert.deepEqual(ORDER.exec(Run.output)?.slice(1), ['3.39.9-beta03', '3.39.10-beta01']);
+  // Its own tag is not an earlier release. Another version's are not looked at.
+  assert.equal(AfterReleases(t, '3.39.9-beta03', Released).status, 0);
+  assert.equal(AfterReleases(t, '3.39.10-beta01', Released).status, 0);
+
+  // Said along with whatever else is wrong, not instead of it.
+  const Both = Preflight(t, {
+    Says: '3.38.0-beta.10',
+    Github: { release: Published('3.38.0-beta.10'), tags: ['v3.38.0-beta.9'] },
+  });
+  assert.equal(Both.status, 1, Both.output);
+  assert.match(Both.output, ORDER);
+  assert.match(Both.output, /v3\.38\.0-beta\.10 is already published/);
+});
+
+test('a stable version has no pre-release number to check', { skip: CANNOT_RUN }, (t) => {
+  for (const Version of ['3.38.0', '3.38.10', '10.20.30', '3.38.0+20261225', '3.38.0+build-12']) {
+    const Run = AfterReleases(t, Version, ['3.38.0-beta.9']);
+    assert.equal(Run.status, 0, `${Version}: ${Run.output}`);
+    assert.ok(!Run.Gh.calls().some((Call) => Call.includes('matching-refs')), Version);
+  }
+});
+
 test('a build-only run is not held to the pre-release number', { skip: CANNOT_RUN }, (t) => {
   for (const Mode of ['none', '']) {
-    const Run = Preflight(t, { Says: '3.38.0-beta.10', Mode });
+    const Run = AfterReleases(t, '3.38.0-beta.10', ['3.38.0-beta.9'], Mode);
     assert.equal(Run.status, 0, Run.output);
     assert.match(Run.output, /Build only: nothing is released/);
-    assert.doesNotMatch(Run.output, /pre-release number/);
+    assert.doesNotMatch(Run.output, /::error::/);
     assert.deepEqual(Run.Gh.calls(), []);
   }
 });

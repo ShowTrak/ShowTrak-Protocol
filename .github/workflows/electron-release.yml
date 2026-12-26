@@ -28,10 +28,12 @@ name: Electron release
 # thing it does. A version that is already published is refused in the
 # preflight job; the way to replace it is a new version.
 #
-# A pre-release number stops at 9 (3.38.0-beta.9). The preflight job refuses a
-# release with 10 or more, because the launcher behind the Windows shortcuts
-# orders "beta10" before "beta9" and would keep starting the older one. After
-# pre-release 9 comes the next version number (3.38.1-beta.1).
+# Pre-releases are numbered with two digits and no dot: 3.39.0-beta01, beta02
+# and so on up to beta99. The launcher behind the Windows shortcuts orders them
+# as text, so "beta10" would come before "beta9" and the shortcut would keep
+# starting the older one; "beta09" and "beta10" are in order. A version that
+# began as beta.1, beta.2 keeps that spelling, up to beta.9. The preflight job
+# refuses anything else.
 #
 # To try a change to this file before every app gets it: push it on a branch
 # here, point a throwaway branch of an app at that branch (@branch instead of
@@ -196,10 +198,10 @@ jobs:
   #     commit;
   #   - a stable release is refused while shared/ is pinned to a commit that is
   #     not on ShowTrak-Protocol main (a pre-release only gets a warning);
-  #   - a pre-release number of 10 or more is refused (3.38.0-beta.10): on
-  #     Windows the shortcuts of anyone on an earlier pre-release of that
-  #     version would keep starting the old one. The next version number is
-  #     what follows pre-release 9.
+  #   - a pre-release has to be numbered with two digits and no dot
+  #     (3.39.0-beta01), and has to come after the earlier ones of its version
+  #     in the order Windows uses. Otherwise the shortcuts of anyone on an
+  #     earlier pre-release would keep starting the old one.
   # It also tells the other jobs whether this is a pre-release, and refuses a
   # calling workflow that does not say which part the app has in the e2e checks.
   preflight:
@@ -248,39 +250,6 @@ jobs:
           if [ "$RELEASE_MODE" != "publish" ] && [ "$RELEASE_MODE" != "draft" ]; then
             echo "Build only: nothing is released, so there is nothing to check."
             exit 0
-          fi
-
-          # True for a version whose pre-release part holds a number of 10 or
-          # more: two digits in a row anywhere after the first hyphen, with
-          # build metadata (+...) left out. Squirrel's launcher, the exe the
-          # Windows shortcuts run, picks the newest installed app-<version>
-          # folder by comparing the pre-release part as text, with its dots
-          # taken out: "beta10" sorts before "beta9". (Measured on Windows in
-          # December 2026. Version numbers themselves are compared as numbers.)
-          # So it is every number in that part that counts, wherever it
-          # stands: beta.10, beta.10.1 and beta10 all read "beta10..." there.
-          prerelease_number_of_10_or_more() {
-            local semver=${1%%+*}
-            case "$semver" in
-              *-*) [[ "${semver#*-}" =~ [0-9][0-9] ]] ;;
-              *) return 1 ;;
-            esac
-          }
-          if prerelease_number_of_10_or_more "$VERSION"; then
-            # The next patch version, with the same word (beta, rc) when the
-            # pre-release part starts with one.
-            EXAMPLE=""
-            CORE=${VERSION%%[-+]*}
-            WORD=${VERSION%%+*}
-            WORD=${WORD#*-}
-            WORD=${WORD%%.*}
-            CORE_PATTERN='^([0-9]+)\.([0-9]+)\.([0-9]+)$'
-            WORD_PATTERN='^[A-Za-z]+$'
-            [[ "$WORD" =~ $WORD_PATTERN ]] || WORD=beta
-            if [[ "$CORE" =~ $CORE_PATTERN ]]; then
-              EXAMPLE=", for example ${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((10#${BASH_REMATCH[3]} + 1))-$WORD.1"
-            fi
-            fail "Version $VERSION has a pre-release number of 10 or more. On Windows the shortcuts of anyone on an earlier pre-release of this version would keep starting the old one (Squirrel's launcher orders beta10 before beta9). After pre-release 9, move to the next version number$EXAMPLE."
           fi
 
           # GET an API path. Prints the answer, or nothing when GitHub says
@@ -342,9 +311,77 @@ jobs:
           else
             UNKNOWN=1
           fi
+
+          # The pre-releases of this version that came before this one, one
+          # version per line. A release makes its tag, a draft does not.
+          SEMVER=${VERSION%%+*}
+          CORE=${SEMVER%%-*}
+          EARLIER=""
+          if [ "$SEMVER" != "$CORE" ]; then
+            if REFS=$(api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$CORE-?per_page=100"); then
+              EARLIER=$(jq -r --arg own "$VERSION" \
+                '.[]?.ref | sub("^refs/tags/v"; "") | select(. != $own)' <<<"${REFS:-[]}")
+            else
+              UNKNOWN=1
+            fi
+          fi
           if [ "$UNKNOWN" = 1 ]; then
             # A question GitHub did not answer (named above) is not a yes.
             exit 1
+          fi
+
+          # How a pre-release has to be numbered: 3.39.0-beta01 to -beta99.
+          # Squirrel's launcher, the exe the Windows shortcuts run, picks the
+          # newest installed app-<version> folder by comparing the pre-release
+          # part as text, with its dots taken out: "beta10" sorts before
+          # "beta9", but after "beta09". (Measured on Windows in December 2026.
+          # Version numbers themselves are compared as numbers.) "beta.01" is no
+          # way out: a number with a zero in front is not a valid version, and
+          # npm quietly makes it "beta.1".
+          two_digits() {
+            [[ "$1" =~ ^[^-]+-[a-z]+([0-9]{2})$ && "${BASH_REMATCH[1]}" != 00 ]]
+          }
+          # The part of a version the launcher compares as text.
+          as_windows_sorts_it() {
+            local part=${1%%+*}
+            part=${part#*-}
+            printf '%s' "${part//./}"
+          }
+          # True when the launcher puts version $1 after version $2.
+          sorts_after() {
+            local LC_ALL=C
+            [[ "$(as_windows_sorts_it "$1")" > "$(as_windows_sorts_it "$2")" ]]
+          }
+          if [ "$SEMVER" != "$CORE" ]; then
+            # An earlier one that is not in the new spelling: this version began
+            # with beta.1, beta.2, and keeps that.
+            OLD_SPELLING=false
+            # The one this would have to come after, and does not.
+            NEWER=""
+            while read -r OTHER; do
+              [ -n "$OTHER" ] || continue
+              two_digits "$OTHER" || OLD_SPELLING=true
+              if ! sorts_after "$SEMVER" "$OTHER" && { [ -z "$NEWER" ] || sorts_after "$OTHER" "$NEWER"; }; then
+                NEWER=$OTHER
+              fi
+            done <<<"$EARLIER"
+
+            # The same word and number in the right spelling, for the message.
+            WORD=beta
+            NUMBER=1
+            if [[ "${SEMVER#*-}" =~ ^([a-z]+)(\.?0*([1-9][0-9]?)$)? ]]; then
+              WORD=${BASH_REMATCH[1]}
+              NUMBER=${BASH_REMATCH[3]:-1}
+            fi
+            if [ -n "$NEWER" ]; then
+              NEXT="the next version number"
+              if [[ "$CORE" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+                NEXT="$NEXT, for example ${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((10#${BASH_REMATCH[3]} + 1))-${WORD}01"
+              fi
+              fail "Version $VERSION would not come after $NEWER on Windows, which orders pre-releases as text: its shortcuts would keep starting $NEWER. Use a higher number with as many digits, or move to $NEXT."
+            elif [ "$OLD_SPELLING" = false ] && ! two_digits "$SEMVER"; then
+              fail "Version $VERSION: number a pre-release with two digits and no dot, for example $CORE-$(printf '%s%02d' "$WORD" "$NUMBER"). On Windows the shortcuts start the pre-release that comes last as text, so beta10 has to follow beta09, not beta9."
+            fi
           fi
 
           NEW_VERSION="give this commit a new version number (npm version <new> --no-git-tag-version, commit, push) and run this again"

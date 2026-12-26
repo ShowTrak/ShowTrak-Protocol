@@ -6,6 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { CompareLooseVersions } = require('../../dist/common/versions');
+const { CompareVersions, PickChannelRelease } = require('../../dist/runtime/update-channel');
 
 const Sign = (Value) => Math.sign(Value);
 
@@ -47,6 +48,35 @@ test('Squirrel pre-release names order the same as the tags they came from', () 
   assert.equal(Sign(CompareLooseVersions('2.0.0-beta10', '2.0.0-beta9')), 1);
   assert.equal(Sign(CompareLooseVersions('2.0.0-beta1', '2.0.0-beta2')), -1);
   assert.equal(CompareLooseVersions('2.0.0-beta1', '2.0.0-beta.1'), 0);
+});
+
+// How the apps' pre-releases are numbered: beta01, beta02 ... beta99. The
+// self-updaters pick a release with the strict order, by its tag; the package in
+// a RELEASES file is picked with the lenient one.
+test('pre-releases with two digits and no dot are in order for both comparisons', () => {
+  const Chain = [
+    '3.38.0-beta.9',
+    '3.39.0-beta01',
+    '3.39.0-beta02',
+    '3.39.0-beta09',
+    '3.39.0-beta10',
+    '3.39.0-beta99',
+    '3.39.0-rc01',
+    '3.39.0',
+    '3.40.0-beta01',
+  ];
+  for (let I = 1; I < Chain.length; I++) {
+    const [Older, Newer] = [Chain[I - 1], Chain[I]];
+    assert.equal(Sign(CompareLooseVersions(Newer, Older)), 1, `${Newer} after ${Older}`);
+    assert.equal(Sign(CompareVersions(`v${Newer}`, `v${Older}`)), 1, `v${Newer} after v${Older}`);
+  }
+  const Releases = Chain.map((Version) => ({
+    tag_name: `v${Version}`,
+    prerelease: /-/.test(Version),
+  }));
+  assert.equal(PickChannelRelease(Releases, 'beta').tag_name, 'v3.40.0-beta01');
+  assert.equal(PickChannelRelease(Releases, 'stable').tag_name, 'v3.39.0');
+  assert.equal(PickChannelRelease(Releases.slice(0, 5), 'beta').tag_name, 'v3.39.0-beta10');
 });
 
 test('pre-release text orders as text, and below any number', () => {
