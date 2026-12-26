@@ -1,0 +1,265 @@
+{
+  "generated_at": "2026-12-26T23:50:27.546Z",
+  "ok": true,
+  "summary": [],
+  "problems": [],
+  "repos": [
+    {
+      "repo": "ShowTrak/SampleScripts",
+      "private": false,
+      "branches": [
+        {
+          "branch": "main",
+          "workflows": [
+            {
+              "workflow": "Validate",
+              "state": "passing",
+              "at": "2026-12-25T20:41:24Z",
+              "url": "https://github.com/ShowTrak/SampleScripts/actions/runs/51845112888"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "ShowTrak/ShowTrak-Protocol",
+      "private": false,
+      "branches": [
+        {
+          "branch": "main",
+          "workflows": [
+            {
+              "workflow": "CI",
+              "state": "passing",
+              "at": "2026-12-26T22:03:05Z",
+              "url": "https://github.com/ShowTrak/ShowTrak-Protocol/actions/runs/52015237007"
+            },
+            {
+              "workflow": "E2E",
+              "state": "passing",
+              "at": "2026-12-26T10:11:03Z",
+              "url": "https://github.com/ShowTrak/ShowTrak-Protocol/actions/runs/51932839847"
+            },
+            {
+              "workflow": "Suite status",
+              "state": "passing",
+              "at": "2026-12-26T20:14:57Z",
+              "url": "https://github.com/ShowTrak/ShowTrak-Protocol/actions/runs/52002635294"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "ShowTrak/ShowTrak-SDK-Android-Demo",
+      "private": false,
+      "branches": [
+        {
+          "branch": "main",
+          "workflows": [
+            {
+              "workflow": "CI",
+              "state": "passing",
+              "at": "2026-12-26T19:07:59Z",
+              "url": "https://github.com/ShowTrak/ShowTrak-SDK-Android-Demo/actions/runs/51994679245"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "ShowTrak/ShowTrakClient",
+      "private": false,
+      "branches": [
+        {
+          "branch": "main",
+          "workflows": [
+            {
+              "workflow": "Build",
+              "state": "passing",
+              "at": "2026-12-07T10:35:04Z",
+              "url": "https://github.com/ShowTrak/ShowTrakClient/actions/runs/47801599114"
+            },
+            {
+              "workflow": "CI",
+              "state": "passing",
+              "at": "2026-12-26T21:27:35Z",
+              "url": "https://github.com/ShowTrak/ShowTrakClient/actions/runs/52011159752"
+            }
+          ]
+        },
+        {
+          "branch": "beta/3.32.1",
+          "workflows": [
+            {
+              "workflow": "Build",
+              "state": "passing",
+              "at": "2026-12-26T22:22:37Z",
+              "url": "https://github.com/ShowTrak/ShowTrakClient/actions/runs/52017532108"
+            },
+            {
+              "workflow": "CI",
+              "state": "passing",
+              "at": "2026-12-26T22:22:31Z",
+              "url": "https://github.com/ShowTrak/ShowTrakClient/actions/runs/52017519280"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "ShowTrak/ShowTrakClient-SDK-Android",
+      "private": false,
+      "branches": [
+        {
+          "branch": "main",
+          "workflows": [
+            {
+              "workflow": "CI",
+              "state": "passing",
+              "at": "2026-12-26T12:09:03Z",
+              "url": "https://github.com/ShowTrak/ShowTrakClient-SDK-Android/actions/runs/51945579587"
+            },
+            {
+              "workflow": "Publish Android SDK",
+              "state": "passing",
+              "at": "2026-07-29T17:05:42Z",
+              "url": "https://github.com/ShowTrak/ShowTrakClient-SDK-Android/actions/runs/30473763189"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "ShowTrak/ShowTrakRemote",
+      "private": false,
+      "branches": [
+        {
+          "branch": "main",
+          "workflows": [
+            {
+              "workflow": "CI",
+              "state": "passing",
+              "at": "2026-12-26T20:58:16Z",
+              "url": "https://github.com/ShowTrak/ShowTrakRemote/actions/runs/52007697822"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "ShowTrak/ShowTrakServer",
+      "private": false,
+      "branches": [
+        {
+          "branch": "main",
+          "workflows": [
+            {
+              "workflow": "Build",
+              "state": "passing",
+              "at": "2026-12-07T10:35:03Z",
+              "url": "https://github.com/ShowTrak/ShowTrakServer/actions/runs/47801597095"
+            },
+            {
+              "workflow": "CI",
+              "state": "passing",
+              "at": "2026-12-26T22:03:26Z",
+              "url": "https://github.com/ShowTrak/ShowTrakServer/actions/runs/52015277378"
+            }
+          ]
+        },
+        {
+          "branch": "beta/3.38.1",
+          "workflows": [
+            {
+              "workflow": "Build",
+              "state": "passing",
+              "at": "2026-12-26T23:32:23Z",
+              "url": "https://github.com/ShowTrak/ShowTrakServer/actions/runs/52025416037"
+            },
+            {
+              "workflow": "CI",
+              "state": "passing",
+              "at": "2026-12-26T23:32:23Z",
+              "url": "https://github.com/ShowTrak/ShowTrakServer/actions/runs/52025416114"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "ShowTrak/ShowTrakServer-SDK-TS",
+      "private": false,
+      "branches": [
+        {
+          "branch": "main",
+          "workflows": [
+            {
+              "workflow": "CI",
+              "state": "passing",
+              "at": "2026-12-26T21:16:44Z",
+              "url": "https://github.com/ShowTrak/ShowTrakServer-SDK-TS/actions/runs/52009886354"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "ShowTrak/ShowTrakTimers",
+      "private": false,
+      "branches": [
+        {
+          "branch": "main",
+          "workflows": [
+            {
+              "workflow": "Build",
+              "state": "passing",
+              "at": "2026-12-25T21:42:51Z",
+              "url": "https://github.com/ShowTrak/ShowTrakTimers/actions/runs/51852278541"
+            },
+            {
+              "workflow": "CI",
+              "state": "passing",
+              "at": "2026-12-26T22:03:29Z",
+              "url": "https://github.com/ShowTrak/ShowTrakTimers/actions/runs/52015282862"
+            }
+          ]
+        },
+        {
+          "branch": "beta/2.0.2",
+          "workflows": [
+            {
+              "workflow": "Build",
+              "state": "passing",
+              "at": "2026-12-26T22:22:41Z",
+              "url": "https://github.com/ShowTrak/ShowTrakTimers/actions/runs/52017539436"
+            },
+            {
+              "workflow": "CI",
+              "state": "passing",
+              "at": "2026-12-26T22:22:33Z",
+              "url": "https://github.com/ShowTrak/ShowTrakTimers/actions/runs/52017522219"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "bitfocus/companion-module-showtrak-server",
+      "private": false,
+      "branches": [
+        {
+          "branch": "main",
+          "workflows": [
+            {
+              "workflow": "Companion Module Checks",
+              "state": "passing",
+              "at": "2026-12-26T19:14:47Z",
+              "url": "https://github.com/bitfocus/companion-module-showtrak-server/actions/runs/51995494195"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
