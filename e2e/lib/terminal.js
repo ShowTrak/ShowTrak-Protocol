@@ -726,7 +726,8 @@ async function checkTerminal({ stack, checks, devtools, result, mode = '' }) {
   reply = await open();
   checks.add(
     'no terminal opens while the feature is off',
-    Array.isArray(reply) && /switched off in Settings/.test(String(reply[0])),
+    Array.isArray(reply) &&
+      /switched off in (?:Settings|ShowTrak Preferences)/.test(String(reply[0])),
     reply
   );
   err = await setSetting('SYSTEM_ALLOW_TERMINAL', true);
