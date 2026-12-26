@@ -3,8 +3,8 @@ const assert = require('node:assert/strict');
 const { installFakeDom } = require('./helpers/fake-dom');
 
 // Covers @showtrak/protocol/ui/modal-header: the titlebar every modal panel in
-// ShowTrak Server and ShowTrak Timers builds (back button, centred title, close
-// button). Neither app tested it before. The DOM is the small fake in helpers/.
+// ShowTrak Server and ShowTrak Timers builds (back button, centred title, help
+// and close buttons). Neither app tested it before. The DOM is the small fake in helpers/.
 const { buildModalHeader } = require('../../dist/ui/modal-header.js');
 
 function freshDom(t) {
@@ -43,17 +43,45 @@ test('the back and close buttons appear only with their callbacks, in that order
   ]);
 });
 
+test('the help button appears only with its callback, between the title and close', (t) => {
+  freshDom(t);
+  const Noop = () => {};
+  assert.deepEqual(buttons(buildModalHeader({ title: 'x', onHelp: Noop })), ['help']);
+  const Header = buildModalHeader({ title: 'x', onBack: Noop, onHelp: Noop, onClose: Noop });
+  assert.deepEqual(buttons(Header), ['back', 'help', 'close']);
+  const Order = Array.from(Header.$el.get(0).children, (El) =>
+    El.getAttribute('data-modal-header-role')
+  );
+  assert.deepEqual(Order, ['back', null, 'help', 'close'], 'the title sits after Back');
+});
+
+test('the help button says what it opens, to a pointer and a screen reader', (t) => {
+  freshDom(t);
+  const [Help] = buildModalHeader({ title: 'x', onHelp() {} })
+    .$el.find('button')
+    .toArray();
+  assert.equal(Help.getAttribute('aria-label'), 'Open the user guide');
+  assert.equal(Help.getAttribute('title'), 'Open the user guide');
+  assert.equal(Help.querySelector('i').className, 'bi bi-question-lg');
+  const [Custom] = buildModalHeader({ title: 'x', helpLabel: 'Help with "Tags"', onHelp() {} })
+    .$el.find('button')
+    .toArray();
+  assert.equal(Custom.getAttribute('aria-label'), 'Help with "Tags"');
+});
+
 test('each button runs its own callback', (t) => {
   freshDom(t);
   const Calls = [];
   const Header = buildModalHeader({
     title: 'Script Manager',
     onBack: () => Calls.push('back'),
+    onHelp: () => Calls.push('help'),
     onClose: () => Calls.push('close'),
   });
   Header.$el.find('[data-modal-header-role="close"]').trigger('click');
+  Header.$el.find('[data-modal-header-role="help"]').trigger('click');
   Header.$el.find('[data-modal-header-role="back"]').trigger('click');
-  assert.deepEqual(Calls, ['close', 'back']);
+  assert.deepEqual(Calls, ['close', 'help', 'back']);
 });
 
 test('the buttons are icons with accessible labels, Back and Close by default', (t) => {

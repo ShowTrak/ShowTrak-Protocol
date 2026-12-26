@@ -246,6 +246,8 @@ export interface InvokeMap {
   'OSC:GetRoutes': { Args: []; Result: OscRouteView[] };
   'App:OpenLogsFolder': { Args: []; Result: void };
   'App:OpenExternal': { Args: [Link: ExternalLink]; Result: void };
+  /** The user guide in the browser, at one of its headings (its slug) when given. */
+  'App:OpenGuide': { Args: [Heading?: string]; Result: void };
   'App:GetDependencies': { Args: []; Result: ResultTuple<{ dependencies: DependencyView[] }> };
   'App:GetLicense': { Args: []; Result: ResultTuple<{ license: string }> };
   'AppUpdate:Check': { Args: []; Result: void };
@@ -356,6 +358,7 @@ export interface TimersAPI {
 
   OpenLogsFolder(): Promise<void>;
   OpenExternal(Link: ExternalLink): Promise<void>;
+  OpenGuide(Heading?: string): Promise<void>;
   GetDependencies(): Promise<ResultTuple<{ dependencies: DependencyView[] }>>;
   GetLicense(): Promise<ResultTuple<{ license: string }>>;
 
@@ -431,6 +434,7 @@ export interface TimersAPIChannels {
   GetOscRoutes: 'OSC:GetRoutes';
   OpenLogsFolder: 'App:OpenLogsFolder';
   OpenExternal: 'App:OpenExternal';
+  OpenGuide: 'App:OpenGuide';
   GetDependencies: 'App:GetDependencies';
   GetLicense: 'App:GetLicense';
   CheckForAppUpdates: 'AppUpdate:Check';
