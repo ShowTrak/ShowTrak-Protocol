@@ -485,6 +485,85 @@ test('the package list is only ever a list of words', { skip: CANNOT_RUN }, (t) 
   );
 });
 
+test(
+  'rpmbuild is told to leave its build id links out, before anything is packaged',
+  { skip: CANNOT_RUN },
+  (t) => {
+    const Name = 'Leave the build id links out of the rpm packages';
+    const Steps = Helper.steps(Job('make'));
+    const Position = (Text) => Steps.findIndex((Step) => Step.includes(Text));
+    assert.ok(Position(`name: ${Name}`) > Position('name: Install Linux packaging tools'));
+    assert.ok(Position(`name: ${Name}`) < Position('run: npm run make'));
+    assert.match(Helper.stepNamed(Job('make'), Name), /if: runner\.os == 'Linux'/);
+
+    const Dir = TempDir(t);
+    const Notes = path.join(Dir, 'sudo.log');
+    const Result = Helper.runJobStep(Job('make'), Name, {
+      cwd: Dir,
+      env: { PATH: `${FakeSudo()}${path.delimiter}${process.env.PATH}`, SUDO_NOTES: Notes },
+    });
+    assert.equal(Result.status, 0, Result.output);
+    assert.deepEqual(fs.readFileSync(Notes, 'utf8').trim().split('\n'), [
+      '[mkdir][-p][/etc/rpm]',
+      "[sh][-c][echo '%_build_id_links none' > /etc/rpm/macros.showtrak]",
+    ]);
+  }
+);
+
+/** Runs the check on an rpm with these files in it. */
+function CheckRpmFiles(t, Files) {
+  const Dir = TempDir(t);
+  const Bin = path.join(Dir, 'bin');
+  const Out = path.join(Dir, 'out', 'make', 'rpm', 'x64');
+  fs.mkdirSync(Bin);
+  fs.mkdirSync(Out, { recursive: true });
+  fs.writeFileSync(path.join(Out, 'showtrak-client-1.0.0-1.x86_64.rpm'), Files.join('\n'));
+  // rpm -qp --qf %{NAME} <file>, and rpm -qlp <file>.
+  fs.writeFileSync(
+    path.join(Bin, 'rpm'),
+    '#!/bin/sh\ncase "$1" in -qp) printf showtrak-client ;; -qlp) cat "$2" ;; *) exit 9 ;; esac\n',
+    { mode: 0o755 }
+  );
+  return Helper.runJobStep(
+    Job('make'),
+    'Check that the rpm can be installed beside another ShowTrak app',
+    { cwd: Dir, env: { PATH: `${Bin}${path.delimiter}${process.env.PATH}` } }
+  );
+}
+
+test(
+  "an rpm with a file another app's package can have too is not released",
+  { skip: CANNOT_RUN },
+  (t) => {
+    const Own = [
+      '/usr/bin/showtrak-client',
+      '/usr/lib/showtrak-client',
+      '/usr/lib/showtrak-client/chrome-sandbox',
+      '/usr/share/applications/showtrak-client.desktop',
+      '/usr/share/doc/showtrak-client/copyright',
+      '/usr/share/pixmaps/showtrak-client.png',
+    ];
+    const Good = CheckRpmFiles(t, Own);
+    assert.equal(Good.status, 0, Good.output);
+    assert.match(Good.output, /all 6 files are named after showtrak-client/);
+
+    // What every app's rpm had before the links were left out.
+    const Link = '/usr/lib/.build-id/d7/5095aac149fb10902c66d496f9c2ec06b3794d';
+    const Bad = CheckRpmFiles(t, [...Own, '/usr/lib/.build-id', Link]);
+    assert.equal(Bad.status, 1, Bad.output);
+    assert.match(
+      Bad.output,
+      /::error::showtrak-client-1\.0\.0-1\.x86_64\.rpm has files that are not/
+    );
+    assert.ok(Bad.output.includes(Link), Bad.output);
+
+    const Steps = Helper.steps(Job('make'));
+    const Check = Steps.findIndex((Step) => Step.includes('installed beside another ShowTrak app'));
+    const Upload = Steps.findIndex((Step) => /uses: actions\/upload-artifact@/.test(Step));
+    assert.ok(Check >= 0 && Check < Upload, 'the check must pass before anything is uploaded');
+  }
+);
+
 // --- the end-to-end checks ----------------------------------------------------------
 
 /** The e2e job's `if`, and the two refs it passes on, for a calling app and version. */

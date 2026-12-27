@@ -553,6 +553,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y rpm zip binutils "${EXTRA[@]}"
 
+      # rpmbuild adds a link for every program in the package, named after the
+      # program's build id: /usr/lib/.build-id/d7/5095aa... They only help
+      # debuggers, and Electron's own programs have the same build ids in every
+      # app, so Fedora refused to install a second ShowTrak app: both packages
+      # had the same file. rpm reads this setting for every package it builds.
+      - name: Leave the build id links out of the rpm packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo mkdir -p /etc/rpm
+          sudo sh -c "echo '%_build_id_links none' > /etc/rpm/macros.showtrak"
+
       - name: Install dependencies
         run: npm ci
 
@@ -698,6 +709,26 @@ jobs:
       - name: Check the Linux packages
         if: runner.os == 'Linux'
         run: bash scripts/check-linux-packages.sh
+
+      # Two packages that both bring a file of the same name cannot be installed
+      # on one computer, and people do run two ShowTrak apps on one. So
+      # everything in the rpm has to be named after the app. (The .deb has no
+      # build id links, and is made from the same files.)
+      - name: Check that the rpm can be installed beside another ShowTrak app
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          for RPM in out/make/rpm/*/*.rpm; do
+            NAME=$(rpm -qp --qf '%{NAME}' "$RPM")
+            FILES=$(rpm -qlp "$RPM")
+            SHARED=$(grep -vF -- "$NAME" <<<"$FILES" || true)
+            if [ -n "$SHARED" ]; then
+              echo "::error::$(basename "$RPM") has files that are not named after $NAME. Another ShowTrak app's package can have the same ones, and then the two cannot be installed together:"
+              head -n 20 <<<"$SHARED"
+              exit 1
+            fi
+            echo "$(basename "$RPM"): all $(wc -l <<<"$FILES") files are named after $NAME"
+          done
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
