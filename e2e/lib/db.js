@@ -2,6 +2,7 @@
 // Reading and seeding a ShowTrak Server database with Node's built-in SQLite
 // (node:sqlite, Node 22.5+), so the harness needs no native module or sqlite3 CLI.
 const fs = require('node:fs');
+const path = require('node:path');
 
 let DatabaseSync;
 function load() {
@@ -46,4 +47,20 @@ function setting(file, key) {
   }
 }
 
-module.exports = { withDb, setting };
+// A value from the settings a server keeps with its installation, beside the
+// database, or null (Servers that keep the SDK key with the installation).
+function installSetting(file, key) {
+  try {
+    const stored = JSON.parse(
+      fs.readFileSync(path.join(path.dirname(file), 'install-settings.json'), 'utf8')
+    );
+    return stored[key] ? String(stored[key]) : null;
+  } catch {
+    return null;
+  }
+}
+
+// The SDK API key, wherever this server version keeps it.
+const sdkApiKey = (file) => installSetting(file, 'SDK_API_KEY') || setting(file, 'SDK_API_KEY');
+
+module.exports = { withDb, setting, sdkApiKey };

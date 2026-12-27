@@ -141,6 +141,10 @@ async function prime(port) {
     apiKey = await C.waitFor(
       async () => {
         try {
+          // Servers that keep the SDK key with the installation have it here.
+          const kept = path.join(path.dirname(dbPath(sandbox)), 'install-settings.json');
+          const own = fs.existsSync(kept) && JSON.parse(fs.readFileSync(kept, 'utf8')).SDK_API_KEY;
+          if (own) return own;
           const v = (
             await sql(dbPath(sandbox), "SELECT value FROM settings WHERE key='SDK_API_KEY'")
           ).trim();
@@ -149,7 +153,7 @@ async function prime(port) {
           return null;
         }
       },
-      { timeoutMs: 30000, intervalMs: 500, what: 'SDK_API_KEY in DB' }
+      { timeoutMs: 30000, intervalMs: 500, what: 'SDK API key' }
     );
     await C.sleep(4000);
   } catch (e) {

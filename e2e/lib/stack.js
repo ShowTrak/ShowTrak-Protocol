@@ -172,7 +172,7 @@ async function startStack({
     // 1. Prime boot: creates the working DB, settings and the SDK API key.
     const prime = launchServer('prime.log');
     await waitListening(prime, 'server port (first boot)');
-    stack.apiKey = await U.waitFor(() => DB.setting(dbFile, 'SDK_API_KEY'), {
+    stack.apiKey = await U.waitFor(() => DB.sdkApiKey(dbFile), {
       timeoutMs: 30000,
       what: 'SDK API key',
     });
