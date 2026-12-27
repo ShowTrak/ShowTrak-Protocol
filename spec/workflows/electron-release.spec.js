@@ -1218,7 +1218,7 @@ function Manifest(t, Files, { Version = '2.0.0-beta.1', Product = 'ShowTrak Time
 }
 
 test(
-  "the manifest points at a copy of forge's macOS zip named after the product",
+  "the manifest points at forge's macOS zip, renamed after the product and kept once",
   { skip: CANNOT_RUN },
   (t) => {
     for (const { Product } of APPS) {
@@ -1234,18 +1234,12 @@ test(
       assert.equal(Run.status, 0, Run.output);
 
       // The name the updater downloads: a hyphen for the space, which GitHub
-      // stores as it is. The dotted name is what GitHub makes of forge's own.
+      // stores as it is. Forge's own name is gone: uploaded, GitHub would make
+      // a dotted one of it, a second copy of the same zip on the release.
       const Canonical = `${Product.replace(' ', '-')}-darwin-arm64-2.0.0-beta.1.zip`;
       const Folder = path.join(Run.Artifacts, 'zip', 'darwin', 'arm64');
       assert.equal(fs.readFileSync(path.join(Folder, Canonical), 'utf8'), Zip);
-      assert.deepEqual(
-        fs.readdirSync(Folder).sort(),
-        [
-          `${Product}-darwin-arm64-2.0.0-beta.1.zip`,
-          Canonical,
-          `${Product.replace(' ', '.')}-darwin-arm64-2.0.0-beta.1.zip`,
-        ].sort()
-      );
+      assert.deepEqual(fs.readdirSync(Folder), [Canonical]);
 
       const Sha = crypto.createHash('sha512').update(Zip).digest('base64');
       const Lines = Run.Text.split('\n');
@@ -1278,6 +1272,13 @@ test(
     assert.equal(Run.status, 0, Run.output);
     assert.match(Run.Text, /url: ShowTrak-Timers-darwin-arm64-2\.1\.0\.zip/);
     assert.ok(Run.Text.includes(crypto.createHash('sha512').update('apple').digest('base64')));
+    // The Intel zip is renamed the same way, so neither is stored under a dotted name.
+    assert.deepEqual(fs.readdirSync(path.join(Run.Artifacts, 'zip', 'darwin', 'x64')), [
+      'ShowTrak-Timers-darwin-x64-2.1.0.zip',
+    ]);
+    assert.deepEqual(fs.readdirSync(path.join(Run.Artifacts, 'zip', 'darwin', 'arm64')), [
+      'ShowTrak-Timers-darwin-arm64-2.1.0.zip',
+    ]);
   }
 );
 
@@ -1324,7 +1325,7 @@ function Artifacts(Workspace, Version, { Product, Package }) {
   }
 }
 
-/** The assets a release of that version has on GitHub: the twelve the apps' releases have. */
+/** The assets a release of that version has on GitHub: the eleven the apps' releases have. */
 function AssetNames(Version, { Product, Package }) {
   const Dotted = Product.replace(' ', '.');
   const Flat = Version.replace('-', '.');
@@ -1332,7 +1333,6 @@ function AssetNames(Version, { Product, Package }) {
     'RELEASES',
     `${Product.replace(' ', '-')}-darwin-arm64-${Version}.zip`,
     `${Dotted}-${Version}.Setup.exe`,
-    `${Dotted}-darwin-arm64-${Version}.zip`,
     `${Dotted}-linux-arm64-${Version}.zip`,
     `${Dotted}-linux-x64-${Version}.zip`,
     'latest-mac.yml',
