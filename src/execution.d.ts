@@ -59,6 +59,17 @@ export interface LaunchConfigPayload {
   ShowCountdown: boolean;
 }
 
+/**
+ * Client -> server: the run-on-launch script could not be started. Only for a
+ * script that never ran (it needs administrator rights this client cannot give
+ * it, say); one that ran and failed is not reported.
+ */
+export interface LaunchScriptFailedPayload {
+  ScriptID: string;
+  /** Why not, in words for the operator. */
+  Error: string;
+}
+
 /** Server -> client payload accompanying a LAN software update. */
 export interface UpdateSoftwareFromLANPayload {
   /** Path appended to the server origin to build the update feed URL. */

@@ -27,6 +27,7 @@ import type { IntegratedAction, IntegratedState } from './integrated';
 import type {
   ExecutionRequestID,
   LaunchConfigPayload,
+  LaunchScriptFailedPayload,
   ScriptOutputChunk,
   UpdateSoftwareFromLANPayload,
 } from './execution';
@@ -127,6 +128,13 @@ export interface ClientToServerEvents {
     progress: number,
     statusText: string
   ) => void;
+  /**
+   * The client's run-on-launch script could not be started. Nobody asked for
+   * that run from the server, so this is how the operator hears of it: nothing
+   * is shown on the client, whose screen may be in front of an audience. A
+   * server that predates the event ignores it.
+   */
+  LaunchScriptFailed: (data: LaunchScriptFailedPayload) => void;
   /**
    * Console output of a running script, batched. Only sent to a server that
    * advertises `ExecutionOutput`; `truncated` is true on the batch after which
