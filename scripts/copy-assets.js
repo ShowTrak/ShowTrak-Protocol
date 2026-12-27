@@ -4,8 +4,9 @@
 //
 // tsc compiles the Node-side code (src/Modules, src/main, src/main.ts,
 // src/bridge_*.ts) into dist/. The renderer UI, the app's served web surface
-// and the image/icon assets are excluded from compilation and copied verbatim;
-// their scripts are bundled by build-renderer.js.
+// and the image/icon assets are excluded from compilation and copied as they are,
+// but for the corners of the stylesheets (lib/squircle-css.js); their scripts
+// are bundled by build-renderer.js.
 //
 // The app's scripts/copy-assets.js:
 //   const { BUNDLES } = require('./build-renderer');

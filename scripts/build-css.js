@@ -1,7 +1,8 @@
 // Concatenates an app's stylesheet parts (src/UI/css/parts/*.css, in file-name
-// order) into src/UI/css/main.css, which copy-assets.js ships verbatim to
-// dist/UI/css/main.css. ShowTrak Server and ShowTrak Timers build their CSS this
-// way (the Timers' 0* parts are copies of the Server's).
+// order) into src/UI/css/main.css, which copy-assets.js ships to
+// dist/UI/css/main.css with squircle corners (lib/squircle-css.js). ShowTrak
+// Server and ShowTrak Timers build their CSS this way (the Timers' 0* parts are
+// copies of the Server's).
 //
 // Concatenation is strictly order-preserving (Buffer.concat), so the cascade is
 // exactly the parts' order. Edit the parts under src/UI/css/parts/, NOT

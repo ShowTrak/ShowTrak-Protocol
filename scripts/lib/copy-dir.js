@@ -4,8 +4,12 @@
 // TypeScript sources are NEVER shipped; esbuild owns the compiled renderer
 // bundles, so any `.ts` file is skipped. Callers may additionally skip specific
 // resolved directories/files.
+//
+// A stylesheet gets its squircle corners on the way (squircle-css.js); every
+// other file is copied as it is.
 const fs = require('node:fs');
 const path = require('node:path');
+const { squircleCss } = require('./squircle-css');
 
 /**
  * @param {string} srcDir
@@ -25,7 +29,11 @@ function copyDir(srcDir, destDir, options = {}) {
     } else if (entry.isFile()) {
       if (entry.name.endsWith('.ts')) continue;
       if (skipFiles && skipFiles.has(path.resolve(source))) continue;
-      fs.copyFileSync(source, destination);
+      if (entry.name.endsWith('.css')) {
+        fs.writeFileSync(destination, squircleCss(fs.readFileSync(source, 'utf8')));
+      } else {
+        fs.copyFileSync(source, destination);
+      }
     }
   }
 }
