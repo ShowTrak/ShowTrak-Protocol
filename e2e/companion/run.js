@@ -16,6 +16,7 @@ const { pathToFileURL } = require('node:url');
 const { spawn } = require('node:child_process');
 const U = require('../lib/util');
 const { startStack, waitClientOnline, CLIENT_SLUG } = require('../lib/stack');
+const { rendererEval } = require('../lib/cdp');
 
 const opts = U.parseArgs(process.argv.slice(2), {
   server: null,
@@ -207,6 +208,13 @@ async function main() {
       });
     }
     U.log(`seeded group=${group.Slug} monitor=${monitor.Slug} kiosk=${kiosk.Slug} dummy=e2e-dummy`);
+
+    // The device session runs a script below, which ShowTrak Remote may only do once
+    // it has been allowed (servers up to 3.38.1-beta08 did not hold it to that).
+    await rendererEval(
+      devtools,
+      `window.API.SetSetting('REMOTE_ALLOW_REMOTE_SCRIPT_EXECUTION', true)`
+    );
 
     // Warm up: the client downloads the scripts on first contact.
     for (let i = 0; i < 8; i++) {
