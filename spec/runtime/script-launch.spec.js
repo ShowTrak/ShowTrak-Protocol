@@ -97,6 +97,30 @@ test('the platform defaults to the running one, read when called', () => {
   assert.equal(ResolveScriptLauncher(path.join(os.tmpdir(), 'x.bat.sh')).command, Expected);
 });
 
+test('a .sh or .command file is started by its #! line, and by /bin/sh without one', () => {
+  for (const File of ['/s/run.sh', '/s/run.command']) {
+    const Resolve = (Text) => ResolveScriptLauncher(File, 'linux', Head(Text));
+    assert.deepEqual(Resolve('#!/bin/bash\n[[ -d /tmp ]]'), {
+      command: '/bin/bash',
+      args: [File],
+    });
+    assert.deepEqual(Resolve('#! /usr/bin/env bash\n'), {
+      command: '/usr/bin/env',
+      args: ['bash', File],
+    });
+    // Everything after the program is one argument, as the system has it.
+    assert.deepEqual(Resolve('#!/bin/bash -e -u\nx'), {
+      command: '/bin/bash',
+      args: ['-e -u', File],
+    });
+    // Edited on Windows: the CR is not part of the program's name.
+    assert.deepEqual(Resolve('#!/bin/bash\r\necho'), { command: '/bin/bash', args: [File] });
+    for (const None of ['echo hi\n', '# not one: #!/bin/bash\n', '#!\n/bin/x', '', null]) {
+      assert.deepEqual(Resolve(None), { command: '/bin/sh', args: [File] }, String(None));
+    }
+  }
+});
+
 test('relative paths are normalized however they were authored', () => {
   assert.equal(NormalizeScriptRelativePath('.\\sub\\file.sh'), 'sub/file.sh');
   assert.equal(NormalizeScriptRelativePath('././a/b'), 'a/b');

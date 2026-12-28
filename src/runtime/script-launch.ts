@@ -61,14 +61,29 @@ function RunsDirectly(Head: Buffer | null): boolean {
 }
 
 /**
+ * The command a script's `#!` line names, the way the system reads it: the
+ * program, and everything after it as one argument. Null when there is none.
+ *
+ * Read here instead of executing the file, so that a line ending in CR LF (a
+ * script that was edited on Windows) still names its program.
+ */
+function ReadShebang(Head: Buffer | null): ScriptLauncher | null {
+  if (!Head) return null;
+  const Line = /^#![ \t]*([^\s]+)[ \t]*([^\r\n]*)/.exec(Head.toString('utf8'));
+  if (!Line || !Line[1]) return null;
+  const Argument = (Line[2] ?? '').trim();
+  return { command: Line[1], args: Argument ? [Argument] : [] };
+}
+
+/**
  * Resolve how to launch a script file, from its extension and the platform.
  *
  * Windows: .bat/.cmd through cmd, .ps1 through PowerShell with the execution
  * policy bypassed (the default policy blocks unsigned scripts outright), .exe
  * directly, anything else through cmd so the file associations apply.
  *
- * macOS and Linux: .sh/.command through /bin/sh, .bash through bash, .zsh
- * through zsh, .py through python3, .js through node. An extensionless file is
+ * macOS and Linux: .sh/.command through what their `#!` line names, or /bin/sh
+ * when they have none, .bash through bash, .zsh through zsh, .py through python3, .js through node. An extensionless file is
  * executed directly when it has a shebang or is a binary, and otherwise run by
  * /bin/sh. Any other extension is executed directly (a binary, or a script with
  * a shebang); the caller marks it executable first.
@@ -106,8 +121,11 @@ export function ResolveScriptLauncher(
 
   switch (Extension) {
     case '.sh':
-    case '.command':
-      return { command: '/bin/sh', args: [ScriptPath] };
+    case '.command': {
+      const Named = ReadShebang(ReadFileHead(ScriptPath));
+      if (!Named) return { command: '/bin/sh', args: [ScriptPath] };
+      return { command: Named.command, args: [...Named.args, ScriptPath] };
+    }
     case '.bash':
       return { command: '/bin/bash', args: [ScriptPath] };
     case '.zsh':
