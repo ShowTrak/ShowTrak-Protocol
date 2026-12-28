@@ -10,6 +10,7 @@ const path = require('node:path');
 
 const {
   ResolveScriptLauncher,
+  ResolveScriptCommand,
   NormalizeScriptRelativePath,
   IsSafeRelativePath,
   ResolveContainedPath,
@@ -119,6 +120,37 @@ test('a .sh or .command file is started by its #! line, and by /bin/sh without o
       assert.deepEqual(Resolve(None), { command: '/bin/sh', args: [File] }, String(None));
     }
   }
+});
+
+test('Windows: a batch script gets one command line, quoted for cmd', () => {
+  const Line = (File, ...Args) => {
+    const Command = ResolveScriptCommand(File, Args, 'win32');
+    assert.equal(Command.command, 'cmd.exe');
+    assert.equal(Command.verbatim, true);
+    assert.deepEqual(Command.args.slice(0, 2), ['/s', '/c']);
+    assert.equal(Command.args.length, 3);
+    return Command.args[2];
+  };
+  assert.equal(Line('C:\\s\\run.bat', 'one', '--x'), '"C:\\s\\run.bat one --x"');
+  assert.equal(Line('C:\\Show PC\\run.cmd', 'Act 1'), '"^"C:\\Show^ PC\\run.cmd^" ^"Act^ 1^""');
+  assert.equal(Line('C:\\s\\run.bat', 'a&b'), '"C:\\s\\run.bat ^"a^&b^""');
+  // No variable is filled in: none is called `^PATH^`.
+  assert.equal(Line('C:\\s\\run.bat', '%PATH%'), '"C:\\s\\run.bat ^%^PATH^%"');
+  assert.equal(Line('C:\\s\\run.bat', 'a "b"', ''), '"C:\\s\\run.bat ^"a^ ^"^"b^"^"^" ^"^""');
+  assert.equal(Line('C:\\s\\run.vbs', 'C:\\a b\\'), '"C:\\s\\run.vbs ^"C:\\a^ b\\\\^""');
+});
+
+test('what does not go through cmd is started with its arguments as they are', () => {
+  assert.deepEqual(ResolveScriptCommand('C:\\a b\\run.ps1', ['x & y'], 'win32'), {
+    command: 'powershell.exe',
+    args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\\a b\\run.ps1', 'x & y'],
+    verbatim: false,
+  });
+  assert.deepEqual(ResolveScriptCommand('/s/run.sh', ['x & y'], 'darwin', Head('#!/bin/zsh\n')), {
+    command: '/bin/zsh',
+    args: ['/s/run.sh', 'x & y'],
+    verbatim: false,
+  });
 });
 
 test('relative paths are normalized however they were authored', () => {

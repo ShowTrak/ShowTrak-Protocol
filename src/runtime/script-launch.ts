@@ -22,6 +22,15 @@ export interface ScriptLauncher {
   args: string[];
 }
 
+/** The whole command that runs a script: what is handed to child_process.spawn. */
+export interface ScriptCommand extends ScriptLauncher {
+  /**
+   * For spawn's `windowsVerbatimArguments`: the arguments are quoted for cmd
+   * already, and Node must not quote them again. Never true off Windows.
+   */
+  verbatim: boolean;
+}
+
 /** Reads the first bytes of a file, or null when it cannot be read. */
 export type ReadFileHead = (FilePath: string) => Buffer | null;
 
@@ -142,6 +151,57 @@ export function ResolveScriptLauncher(
     default:
       return { command: ScriptPath, args: [] };
   }
+}
+
+/**
+ * One part of a command line for cmd: the script's path, or an argument.
+ *
+ * In quotes only when it has something cmd or a batch file would trip over, as
+ * a script may compare a bare `%1` with a word. A quote inside is doubled,
+ * which leaves it one argument for a batch file, and a backslash before the
+ * closing quote is doubled for the programs a script hands the argument on to.
+ *
+ * Everything cmd acts on then gets a `^`, the quotes too: cmd removes those and
+ * passes on what is left, untouched. The character after a `%` gets one as well.
+ * No variable has a `^` in its name, so nothing between two `%` is replaced.
+ */
+function QuoteForCmd(Part: string): string {
+  const Quoted =
+    Part === '' || /[\s"&|<>^]/.test(Part)
+      ? `"${Part.replace(/"/g, '""').replace(/(\\+)$/, '$1$1')}"`
+      : Part;
+  let Line = '';
+  let AfterPercent = false;
+  for (const Char of Quoted) {
+    if (AfterPercent || /[\s()%!^"<>&|;,=]/.test(Char)) Line += '^';
+    Line += Char;
+    AfterPercent = Char === '%';
+  }
+  return Line;
+}
+
+/**
+ * The whole command that runs a script file with these arguments (see
+ * ResolveScriptLauncher for what runs what).
+ *
+ * What goes through cmd is one command line, quoted here. Node quotes for
+ * ordinary programs, and cmd reads that differently: with a space in the path
+ * and in an argument it looked for a program of half the path's name, and an
+ * `&` ended the command and started what came after it as another. `/s` makes cmd
+ * take off the outer quotes and nothing else.
+ */
+export function ResolveScriptCommand(
+  ScriptPath: string,
+  Args: readonly string[] = [],
+  Platform: NodeJS.Platform = process.platform,
+  ReadFileHead: ReadFileHead = ReadHead
+): ScriptCommand {
+  const Launcher = ResolveScriptLauncher(ScriptPath, Platform, ReadFileHead);
+  if (Platform === 'win32' && Launcher.command === 'cmd.exe') {
+    const Line = [ScriptPath, ...Args].map(QuoteForCmd).join(' ');
+    return { command: 'cmd.exe', args: ['/s', '/c', `"${Line}"`], verbatim: true };
+  }
+  return { command: Launcher.command, args: [...Launcher.args, ...Args], verbatim: false };
 }
 
 /**
