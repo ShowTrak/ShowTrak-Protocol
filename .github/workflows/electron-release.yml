@@ -82,9 +82,9 @@ on:
       APPLE_API_PRIVATE_KEY:
         required: false
 
-# What a job gets unless it says otherwise below. It is what the apps' own
-# copies of this workflow had: the release job creates the release, and the
-# build's token was deliberately left as it was. The calling job has to grant
+# What a job gets unless it says otherwise below. The release job needs to
+# write, as it creates the release. The make job asks for less, as it runs the
+# code of every npm package the app is built with. The calling job has to grant
 # at least this much (and actions: write for the CI gate); a called workflow
 # can ask for less than its caller grants, never for more.
 permissions:
@@ -499,6 +499,10 @@ jobs:
     # just over six, so this only ever ends one that hangs. Without it GitHub
     # lets a job run for six hours.
     timeout-minutes: 30
+    # npm ci runs the install scripts of the app's packages and the build runs
+    # its tools. None of them needs to write to the repository.
+    permissions:
+      contents: read
     env:
       MACOS_VARIANT: ${{ needs.release-meta.outputs.macos_variant }}
 
@@ -527,6 +531,8 @@ jobs:
           # shared/ is the ShowTrak-Protocol submodule; premake runs the full
           # TypeScript build, which needs it present.
           submodules: recursive
+          # Not left on disk for the steps after it, none of which uses it.
+          persist-credentials: false
 
       # The Node version is the app's own (.nvmrc at the commit being built),
       # so a branch that moves to a newer Node is built with it.
