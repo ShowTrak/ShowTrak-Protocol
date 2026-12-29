@@ -18,6 +18,7 @@ const { rendererEval } = require('./lib/cdp');
 const { checkEncryption } = require('./lib/encryption');
 const { checkTerminal } = require('./lib/terminal');
 const { checkElevation } = require('./lib/elevation');
+const { checkRemoteDesktop } = require('./lib/remote-desktop');
 
 const opts = U.parseArgs(process.argv.slice(2), {
   server: null,
@@ -73,6 +74,8 @@ async function main() {
     clientExe: opts.clientExe ? path.resolve(String(opts.clientExe)) : '',
     work,
     devtools,
+    clientDevtools: await U.freePort(),
+    ownDisplay: true,
     clientEnv: opts.elevation === 'direct' ? { SHOWTRAK_ELEVATION_TEST: 'direct' } : null,
   });
   const result = {
@@ -287,6 +290,9 @@ async function main() {
       executions,
       mode: String(opts.elevation || ''),
     });
+
+    // --- Remote Desktop (Server 3.38.1+, Client 3.32.1+) ------------------------------
+    await checkRemoteDesktop({ stack, checks, devtools, result });
 
     // --- Nothing went wrong along the way ----------------------------------------
     const died = stack.launches

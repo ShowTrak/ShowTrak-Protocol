@@ -108,11 +108,15 @@ jobs:
           node-version: 24
 
       # xvfb: the apps are Electron and need a display. libudev: the client's
-      # usb addon builds against it.
+      # usb addon builds against it. Xorg with its dummy driver, and xrandr: the
+      # Remote Desktop checks give the client a display of its own with two
+      # monitors, which Xvfb cannot. The client's Rust program for them is built
+      # by prepare.js with the cargo the runner image has.
       - name: Install system packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb libudev-dev
+          sudo apt-get install -y xvfb libudev-dev \
+            xserver-xorg-core xserver-xorg-video-dummy x11-xserver-utils
 
       - name: Install harness
         working-directory: protocol/e2e
@@ -152,6 +156,7 @@ jobs:
           path: |
             ${{ env.ST_E2E_WORK }}/**/*.log
             ${{ env.ST_E2E_WORK }}/**/*.json
+            ${{ env.ST_E2E_WORK }}/**/remote-desktop-*.png
           retention-days: 14
           if-no-files-found: ignore
 

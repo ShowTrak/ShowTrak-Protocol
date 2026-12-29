@@ -58,6 +58,14 @@ on:
         required: false
         type: string
         default: ''
+      rust_toolchain:
+        description: >-
+          The Rust version an app needs that has a program written in it, such
+          as 1.101.0 (empty for an app that has none). Named in full, so that
+          the same commit is always built with the same compiler
+        required: false
+        type: string
+        default: ''
       e2e:
         description: >-
           The app's part in the cross-repo end-to-end checks: server, client,
@@ -569,6 +577,53 @@ jobs:
         run: |
           sudo mkdir -p /etc/rpm
           sudo sh -c "echo '%_build_id_links none' > /etc/rpm/macros.showtrak"
+
+      # Only for an app that names a version. The hosted runners have rustup, and
+      # get that version next to their own; the ARM64 build container has
+      # nothing, so rustup is fetched there, as the program its makers publish
+      # and checked against the checksum written down here (to move to a newer
+      # one, change the version and both sums, which are at
+      # https://static.rust-lang.org/rustup/archive/<version>/<target>/rustup-init.sha256).
+      # The two folders are named because in a container HOME is not the folder
+      # root has, which rustup does not like.
+      - name: Install Rust
+        if: inputs.rust_toolchain != ''
+        shell: bash
+        env:
+          RUST_TOOLCHAIN: ${{ inputs.rust_toolchain }}
+          RUSTUP_VERSION: 1.29.4
+          RUSTUP_SHA256_X64: dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+          RUSTUP_SHA256_ARM64: 62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125
+        run: |
+          if [[ ! "$RUST_TOOLCHAIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The calling workflow passed rust_toolchain: \"$RUST_TOOLCHAIN\". It has to be a full version, such as 1.101.0."
+            exit 1
+          fi
+          if ! command -v rustup >/dev/null; then
+            case "$RUNNER_OS-$(uname -m)" in
+              Linux-x86_64) TARGET=x86_64-unknown-linux-gnu SUM=$RUSTUP_SHA256_X64 ;;
+              Linux-aarch64) TARGET=aarch64-unknown-linux-gnu SUM=$RUSTUP_SHA256_ARM64 ;;
+              *)
+                echo "::error::There is no rustup on this runner, and this workflow only knows how to get it for Linux."
+                exit 1
+                ;;
+            esac
+            export CARGO_HOME="$RUNNER_TEMP/cargo" RUSTUP_HOME="$RUNNER_TEMP/rustup"
+            {
+              echo "CARGO_HOME=$CARGO_HOME"
+              echo "RUSTUP_HOME=$RUSTUP_HOME"
+            } >> "$GITHUB_ENV"
+            curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$RUNNER_TEMP/rustup-init" \
+              "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$TARGET/rustup-init"
+            echo "$SUM  $RUNNER_TEMP/rustup-init" | sha256sum -c -
+            chmod +x "$RUNNER_TEMP/rustup-init"
+            "$RUNNER_TEMP/rustup-init" -y --no-modify-path --profile minimal --default-toolchain none
+            export PATH="$CARGO_HOME/bin:$PATH"
+            echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+          fi
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
+          rustup default "$RUST_TOOLCHAIN"
+          cargo --version
 
       - name: Install dependencies
         run: npm ci

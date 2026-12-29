@@ -208,18 +208,26 @@ test('the release workflow is only ever called, never started by itself', () => 
   assert.deepEqual(Events, ['workflow_call']);
 });
 
-test('it takes what the maintainer chooses and the two things that differ between the apps', () => {
+test('it takes what the maintainer chooses and the three things that differ between the apps', () => {
   const [Inputs, Secrets] = Trigger.split(/^ {4}secrets:$/m);
   const Names = (Text) => [...Text.matchAll(/^ {6}([A-Za-z0-9_]+):$/gm)].map((Match) => Match[1]);
-  assert.deepEqual(Names(Inputs), ['macos_variant', 'release', 'linux_packages', 'e2e']);
+  assert.deepEqual(Names(Inputs), [
+    'macos_variant',
+    'release',
+    'linux_packages',
+    'rust_toolchain',
+    'e2e',
+  ]);
   const Input = (Name) => new RegExp(`^ {6}${Name}:\\n((?: {8}.*\\n)+)`, 'm').exec(Inputs)[1];
   for (const Name of ['macos_variant', 'release', 'e2e']) {
     assert.match(Input(Name), /^ {8}required: true$/m, Name);
     // No default: a caller that forgets one is stopped, not given a guess.
     assert.doesNotMatch(Input(Name), /^ {8}default:/m, Name);
   }
-  assert.match(Input('linux_packages'), /^ {8}required: false$/m);
-  assert.match(Input('linux_packages'), /^ {8}default: ''$/m);
+  for (const Name of ['linux_packages', 'rust_toolchain']) {
+    assert.match(Input(Name), /^ {8}required: false$/m, Name);
+    assert.match(Input(Name), /^ {8}default: ''$/m, Name);
+  }
 
   // The Apple secrets, by name, and none of them required: an unsigned build
   // has to work in a repository (or a fork) that has none.
@@ -487,6 +495,84 @@ test('the package list is only ever a list of words', { skip: CANNOT_RUN }, (t) 
     /^ {8}shell: bash$/m
   );
 });
+
+/**
+ * Runs the step that installs Rust, with programs of these names that only take
+ * notes, first on the PATH or (`Only`) with nothing but the system's own after them.
+ */
+function InstallRust(t, Toolchain, Names, { Only = false, Env = {} } = {}) {
+  const Dir = TempDir(t);
+  const Bin = path.join(Dir, 'bin');
+  fs.mkdirSync(Bin);
+  const Notes = path.join(Dir, 'notes.log');
+  fs.writeFileSync(Notes, '');
+  for (const Name of Names) {
+    // curl leaves a program where it was told to that says it was run.
+    const Leave = `for last; do [ "$before" = -o ] && printf '#!/bin/sh\\necho ran >> "$NOTES"\\n' > "$last"; before=$last; done`;
+    fs.writeFileSync(
+      path.join(Bin, Name),
+      `#!/bin/sh\necho "${Name} $*" >> "$NOTES"\n${Name === 'curl' ? Leave : ''}\n`,
+      { mode: 0o755 }
+    );
+  }
+  const Step = Helper.stepNamed(Job('make'), 'Install Rust');
+  const Fixed = Object.fromEntries(
+    [...Step.matchAll(/^ {10}(RUSTUP_\w+): (\S+)$/gm)].map(([, Name, Value]) => [Name, Value])
+  );
+  const Result = Helper.runJobStep(Job('make'), 'Install Rust', {
+    cwd: Dir,
+    env: {
+      ...Fixed,
+      PATH: [Bin, Only ? '/usr/bin:/bin' : process.env.PATH].join(path.delimiter),
+      NOTES: Notes,
+      RUST_TOOLCHAIN: Toolchain,
+      RUNNER_TEMP: Dir,
+      GITHUB_ENV: path.join(Dir, 'env'),
+      GITHUB_PATH: path.join(Dir, 'path'),
+      ...Env,
+    },
+  });
+  return { ...Result, Commands: fs.readFileSync(Notes, 'utf8').trim().split('\n') };
+}
+
+test('an app that names a Rust version gets it, and no other does', { skip: CANNOT_RUN }, (t) => {
+  const Step = Helper.stepNamed(Job('make'), 'Install Rust');
+  const When = Helper.scalar(Step, 8, 'if');
+  assert.equal(Helper.evaluate(When, { inputs: { rust_toolchain: '' } }), false);
+  assert.equal(Helper.evaluate(When, { inputs: { rust_toolchain: '1.101.0' } }), true);
+  assert.match(Step, /^ {8}shell: bash$/m);
+
+  const { status, output, Commands } = InstallRust(t, '1.101.0', ['rustup', 'cargo']);
+  assert.equal(status, 0, output);
+  assert.deepEqual(Commands, [
+    'rustup toolchain install 1.101.0 --profile minimal --no-self-update',
+    'rustup default 1.101.0',
+    'cargo --version',
+  ]);
+  // Anything else would be another compiler next month.
+  for (const Loose of ['stable', '1.101', '1.101.0; touch made']) {
+    const Refused = InstallRust(t, Loose, ['rustup', 'cargo']);
+    assert.equal(Refused.status, 1, Loose);
+    assert.deepEqual(Refused.Commands, [''], Loose);
+  }
+});
+
+test(
+  'where there is no rustup, what was downloaded is only run when it is the one expected',
+  { skip: CANNOT_RUN || (process.platform !== 'linux' && 'the build container is Linux') },
+  (t) => {
+    if (fs.existsSync('/usr/bin/rustup')) return t.skip('this machine has one of its own');
+    const Options = { Only: true, Env: { RUNNER_OS: 'Linux' } };
+    const { status, Commands } = InstallRust(t, '1.101.0', ['curl', 'cargo'], Options);
+    assert.notEqual(status, 0);
+    assert.equal(Commands.length, 1);
+    assert.match(
+      Commands[0],
+      /^curl .*https:\/\/static\.rust-lang\.org\/rustup\/archive\/\d+\.\d+\.\d+\/\w+-unknown-linux-gnu\/rustup-init$/
+    );
+    return undefined;
+  }
+);
 
 test(
   'rpmbuild is told to leave its build id links out, before anything is packaged',

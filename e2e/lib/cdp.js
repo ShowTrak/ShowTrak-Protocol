@@ -4,11 +4,13 @@
 // keep a session open and press real keys. Uses Node's global fetch and
 // WebSocket (Node 22+).
 
-async function pageTarget(port) {
+// The app's main window, or with `url` the page whose address matches it.
+async function pageTarget(port, url = null) {
   const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-  const page =
-    targets.find((t) => t.type === 'page' && /index\.html/.test(t.url)) ||
-    targets.find((t) => t.type === 'page');
+  const page = url
+    ? targets.find((t) => t.type === 'page' && url.test(t.url))
+    : targets.find((t) => t.type === 'page' && /index\.html/.test(t.url)) ||
+      targets.find((t) => t.type === 'page');
   if (!page) throw new Error(`no page target on DevTools port ${port}`);
   return page;
 }
@@ -84,8 +86,8 @@ function keyFor(name, { ctrl = false } = {}) {
  * types nothing and moves no focus, which is exactly what a check of Tab or
  * Escape needs to see.
  */
-async function openSession(port) {
-  const page = await pageTarget(port);
+async function openSession(port, url = null) {
+  const page = await pageTarget(port, url);
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
     ws.onopen = resolve;
@@ -154,4 +156,4 @@ async function openSession(port) {
   };
 }
 
-module.exports = { rendererEval, openSession };
+module.exports = { pageTarget, rendererEval, openSession };

@@ -41,6 +41,15 @@ import type {
   TerminalSessionID,
 } from './terminal';
 import type { ElevationAvailability, ExecuteScriptOptions } from './elevation';
+import type {
+  RemoteDesktopAvailability,
+  RemoteDesktopExitInfo,
+  RemoteDesktopOpenRequest,
+  RemoteDesktopOpenResult,
+  RemoteDesktopSessionID,
+  RemoteDesktopStillRequest,
+  RemoteDesktopStillResult,
+} from './remote-desktop';
 
 /** Events emitted by the client and handled by the server. */
 export interface ClientToServerEvents {
@@ -173,6 +182,17 @@ export interface ClientToServerEvents {
    * changes. A client that predates the feature never sends it.
    */
   ElevationAvailability: (availability: ElevationAvailability) => void;
+  /**
+   * Whether this client's screen can be seen, and controlled. Only sent to a
+   * server that advertises `RemoteDesktop`: on connect, and again whenever the
+   * answer changes. A client that predates the feature never sends it.
+   */
+  RemoteDesktopAvailability: (availability: RemoteDesktopAvailability) => void;
+  /**
+   * A live session is over. Sent exactly once per session that was opened,
+   * whatever its own stream connection managed to say.
+   */
+  RemoteDesktopExit: (sessionId: RemoteDesktopSessionID, info: RemoteDesktopExitInfo) => void;
 }
 
 /** Events emitted by the server and handled by the client. */
@@ -250,4 +270,21 @@ export interface ServerToClientEvents {
   TerminalAck: (sessionId: TerminalSessionID, chars: number) => void;
   /** End a session. The client kills the shell and answers with `TerminalExit`. */
   TerminalClose: (sessionId: TerminalSessionID) => void;
+  /**
+   * Start a live session. Only sent to a client that reported
+   * `RemoteDesktopAvailability` with `Available: true`. The client answers as soon
+   * as it knows whether it will try; its picture source then connects by itself
+   * with the token (docs/remote-desktop.md).
+   */
+  RemoteDesktopOpen: (
+    request: RemoteDesktopOpenRequest,
+    callback: (result: RemoteDesktopOpenResult) => void
+  ) => void;
+  /** End a live session. The client answers with `RemoteDesktopExit`. */
+  RemoteDesktopClose: (sessionId: RemoteDesktopSessionID) => void;
+  /** One small picture of one monitor, for a tile. */
+  RemoteDesktopStill: (
+    request: RemoteDesktopStillRequest,
+    callback: (result: RemoteDesktopStillResult) => void
+  ) => void;
 }

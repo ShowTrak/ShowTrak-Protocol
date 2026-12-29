@@ -42,6 +42,21 @@ function run(cmd, args, cwd, env = {}) {
     throw new Error(`${cmd} ${args.join(' ')} failed in ${cwd} (exit ${res.status})`);
 }
 
+// The Client's program for Remote Desktop is written in Rust, and neither `npm ci`
+// nor the build makes it, so that nobody needs Rust to work on the app. Without it
+// the client still shows its screen and only cannot be controlled, and those checks
+// are skipped. In CI that must not happen without anybody noticing.
+function buildNative(dest) {
+  const { scripts = {} } = JSON.parse(fs.readFileSync(path.join(dest, 'package.json'), 'utf8'));
+  if (!scripts['build:native']) return;
+  try {
+    run('npm', ['run', 'build:native'], dest);
+  } catch (err) {
+    if (process.env.GITHUB_ACTIONS) throw err;
+    U.log(`${err.message}; Remote Desktop's control will not be checked (is Rust installed?)`);
+  }
+}
+
 function git(args, cwd) {
   const res = spawnSync('git', args, { cwd, encoding: 'utf8' });
   if (res.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${res.stderr}`);
@@ -115,6 +130,7 @@ async function main() {
     git(['submodule', 'update', '-q', '--init', '--recursive', '--depth', '1'], dest);
     run(app.install[0], app.install[1], dest);
     run(app.build[0], app.build[1], dest);
+    buildNative(dest);
     fs.writeFileSync(marker, sha);
   }
   const version = JSON.parse(fs.readFileSync(path.join(dest, 'package.json'), 'utf8')).version;

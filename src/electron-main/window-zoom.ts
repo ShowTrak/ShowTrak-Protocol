@@ -40,8 +40,19 @@ interface KeyboardInput {
   alt: boolean;
 }
 
+export interface WindowZoomOptions {
+  /**
+   * Asked at each zoom key: true while the keys belong to something the window
+   * is showing (a remote desktop under control), which then gets them instead.
+   */
+  isPaused?: () => boolean;
+}
+
 /** Bind the zoom shortcuts on a window (not on macOS, where the menu has them). */
-export function applyWindowZoomShortcuts(windowInstance: BrowserWindow | null | undefined): void {
+export function applyWindowZoomShortcuts(
+  windowInstance: BrowserWindow | null | undefined,
+  options: WindowZoomOptions = {}
+): void {
   if (!windowInstance || windowInstance.isDestroyed()) return;
   // macOS already has these on the native menu bar; binding them here as well
   // would double-apply the step when the menu accelerator also fires.
@@ -54,6 +65,7 @@ export function applyWindowZoomShortcuts(windowInstance: BrowserWindow | null | 
       // Ctrl (not Ctrl+Alt, which is AltGr on many non-US layouts and types real
       // characters). Shift is allowed through: Ctrl+Shift+'=' is how '+' is typed.
       if (!input.control || input.alt || input.meta) return;
+      if (options.isPaused?.()) return;
 
       const { webContents } = windowInstance;
 

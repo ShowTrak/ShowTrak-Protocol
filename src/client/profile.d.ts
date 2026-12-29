@@ -8,6 +8,7 @@
 // Variables.json, UpdateChannel.json) are read back by later releases too, so
 // they are declared here as well.
 
+import type { RemoteDesktopMode } from '../remote-desktop';
 import type { UpdateChannel } from '../app';
 import type { VariablePayload } from '../variables';
 
@@ -156,4 +157,13 @@ export interface UpdateChannelState {
  */
 export interface TerminalPreferenceState {
   Allowed: boolean;
+}
+
+/**
+ * RemoteDesktop.json: what ShowTrak Server may do with this machine's screen
+ * (Client 3.32.1+), chosen in the config window. `control` unless the file says
+ * otherwise; a factory reset deletes the file.
+ */
+export interface RemoteDesktopPreferenceState {
+  Mode: RemoteDesktopMode;
 }

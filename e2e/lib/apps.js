@@ -24,6 +24,10 @@ function snapshotApp(src, dest) {
   fs.mkdirSync(dest, { recursive: true });
   fs.cpSync(path.join(src, 'dist'), path.join(dest, 'dist'), { recursive: true });
   fs.copyFileSync(path.join(src, 'package.json'), path.join(dest, 'package.json'));
+  // The Client's own program for Remote Desktop, where it has been built.
+  const programs = path.join('native', 'remote-desktop', 'prebuilt');
+  if (fs.existsSync(path.join(src, programs)))
+    fs.cpSync(path.join(src, programs), path.join(dest, programs), { recursive: true });
   const nodeModules = fs.realpathSync(path.join(src, 'node_modules'));
   fs.symlinkSync(nodeModules, path.join(dest, 'node_modules'), IS_WIN ? 'junction' : 'dir');
   const pkg = JSON.parse(fs.readFileSync(path.join(src, 'package.json'), 'utf8'));
@@ -121,19 +125,30 @@ function platformFlags() {
 
 // Launch `electron <appDir>` in its own process group, logging stdout/stderr.
 // With `exe`, launch that packaged app instead (it carries its own code; the
-// sandbox, flags and arguments are the same).
-function launchApp({ appDir, exe, sandbox, args = [], logFile, env }) {
+// sandbox, flags and arguments are the same). `prefix` makes the
+// command to start it through, such as one that puts it in a network namespace
+// (./slow-link.js).
+function launchApp({ appDir, exe, sandbox, args = [], logFile, env, prefix = null }) {
   if (IS_LINUX && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
     throw new Error(
       'No display. On Linux run under xvfb-run (e.g. xvfb-run -a node interop.js ...).'
     );
   }
   const out = fs.openSync(logFile, 'a');
-  const proc = spawn(
+  const environment = env || sandboxEnv(sandbox);
+  const [command, ...rest] = [
+    ...(prefix ? prefix(environment) : []),
     exe || electronFor(appDir),
-    [...(exe ? [] : [appDir]), `--user-data-dir=${sandbox.userData}`, ...platformFlags(), ...args],
-    { env: env || sandboxEnv(sandbox), stdio: ['ignore', out, out], detached: !IS_WIN }
-  );
+    ...(exe ? [] : [appDir]),
+    `--user-data-dir=${sandbox.userData}`,
+    ...platformFlags(),
+    ...args,
+  ];
+  const proc = spawn(command, rest, {
+    env: environment,
+    stdio: ['ignore', out, out],
+    detached: !IS_WIN,
+  });
   fs.closeSync(out);
   const launch = { proc, pid: proc.pid, logFile, exited: false };
   proc.on('exit', (code, signal) => {
@@ -279,6 +294,7 @@ module.exports = {
   clientDataDir,
   sandboxEnv,
   launchApp,
+  descendants,
   killApp,
   scanLogs,
   logMarks,

@@ -26,6 +26,7 @@ import type {
 } from './telemetry';
 import type { Vitals } from './vitals';
 import type { ClientTerminalView } from './terminal';
+import type { ClientRemoteDesktopView } from './remote-desktop';
 import type { ClientElevationView } from './elevation';
 import type { IntegratedAction } from './integrated';
 import type { Setting, SettingGroup, UpdateChannel } from './app';
@@ -671,6 +672,12 @@ export interface ClientView {
    * ShowTrak Clients.
    */
   Terminal?: ClientTerminalView | null;
+  /**
+   * Whether this client's screen can be seen and controlled, and why not when
+   * it cannot. Absent on servers before 3.38.1 and for things that are not
+   * ShowTrak Clients.
+   */
+  RemoteDesktop?: ClientRemoteDesktopView | null;
   /**
    * Whether a script can be run as administrator on this client, and why not
    * when it cannot. Absent on servers before 3.38.0 and for things that are

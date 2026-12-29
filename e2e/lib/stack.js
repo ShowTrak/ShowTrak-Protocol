@@ -13,6 +13,7 @@ const { spawnSync } = require('node:child_process');
 const U = require('./util');
 const A = require('./apps');
 const DB = require('./db');
+const { startDisplay } = require('./display');
 const { SERVER_SINCE } = require('./encryption');
 const { ADMIN_SCRIPT, SCRIPT_ID: ADMIN_SCRIPT_ID } = require('./elevation');
 
@@ -58,7 +59,7 @@ function addScript(serverData, id, { name, sh, bat, elevated = false }) {
 // The hardware UUID the client will derive on this machine, computed by the
 // client's own module in a separate node process (its Logger opens a log file
 // under APPDATA, so that is pointed into the work dir).
-function clientHardwareUUID(clientDir, work) {
+function clientHardwareUUID(clientDir, work, prefix = null) {
   const modulePath = path.join(clientDir, 'dist', 'Modules', 'HardwareIdentity', 'index.js');
   if (!fs.existsSync(modulePath)) {
     throw new Error(
@@ -68,8 +69,10 @@ function clientHardwareUUID(clientDir, work) {
   const appData = path.join(work, 'hwid-appdata');
   fs.mkdirSync(appData, { recursive: true });
   const script = `require(${JSON.stringify(modulePath)}).Manager.Resolve().then((r) => { process.stdout.write(JSON.stringify(r)); process.exit(0); }, (e) => { console.error(e); process.exit(1); });`;
-  const res = spawnSync(process.execPath, ['-e', script], {
-    env: { ...process.env, APPDATA: appData, ELECTRON_RUN_AS_NODE: '' },
+  const env = { ...process.env, APPDATA: appData, ELECTRON_RUN_AS_NODE: '' };
+  const [command, ...args] = [...(prefix ? prefix(env) : []), ...[process.execPath, '-e', script]];
+  const res = spawnSync(command, args, {
+    env,
     encoding: 'utf8',
     timeout: 60000,
   });
@@ -111,6 +114,12 @@ function osName() {
  *   set to run as administrator, on a server that has the setting)
  * @param {number} [o.devtools]  open a DevTools port on the server renderer
  * @param {object} [o.clientEnv]  extra environment for the client only
+ * @param {number} [o.clientDevtools]  open a DevTools port on the client's window
+ * @param {boolean} [o.ownDisplay]  give the client a display of its own, where that
+ *   can be done (Linux; `stack.clientDisplay` says whether it was)
+ * @param {function} [o.clientPrefix]  makes the command to start the client through,
+ *   from its environment
+ * @param {string} [o.serverHost]  where the client finds the server
  */
 async function startStack({
   server: serverSrc,
@@ -120,11 +129,16 @@ async function startStack({
   scripts = true,
   devtools = 0,
   clientEnv = null,
+  clientDevtools = 0,
+  ownDisplay = false,
+  clientPrefix = null,
+  serverHost = '127.0.0.1',
 }) {
   const launches = [];
-  const stack = { work, launches, clientSlug: CLIENT_SLUG };
+  const stack = { work, launches, clientSlug: CLIENT_SLUG, clientDevtools, clientDisplay: null };
   stack.stop = async () => {
     for (const l of launches.slice().reverse()) await A.killApp(l);
+    if (stack.clientDisplay) await stack.clientDisplay.stop();
   };
   try {
     const port = await U.freePort();
@@ -181,7 +195,7 @@ async function startStack({
     await U.sleep(1000);
 
     // 2. Seed: the adopted client, show file metadata, scripts.
-    const identity = clientHardwareUUID(client.dir, work);
+    const identity = clientHardwareUUID(client.dir, work, clientPrefix);
     stack.uuid = identity.UUID;
     U.log(`client hardware UUID ${identity.UUID} (${identity.Source})`);
     DB.withDb(dbFile, (db) => {
@@ -222,7 +236,7 @@ async function startStack({
     const seeded = {
       UUID: 'e2e-seed',
       Adopted: true,
-      Server: { IP: '127.0.0.1', Port: port, AdoptionTime: Date.now() },
+      Server: { IP: serverHost, Port: port, AdoptionTime: Date.now() },
     };
     // With no readable firmware id and no physical MAC (a container), the client
     // derives a fresh random UUID on every boot, so a legacy profile would migrate
@@ -235,16 +249,44 @@ async function startStack({
       });
     }
     fs.writeFileSync(profile, JSON.stringify(seeded));
-    stack.clientStartedAt = Date.now();
-    launches.push(
+    // Off until somebody at the machine turns it on, on Windows and macOS. A Client
+    // that has no Remote Desktop leaves the file alone.
+    fs.writeFileSync(
+      path.join(path.dirname(profile), 'RemoteDesktop.json'),
+      JSON.stringify({ Mode: 'control' })
+    );
+    if (ownDisplay) stack.clientDisplay = await startDisplay(path.join(work, 'client-display'));
+    const env = A.sandboxEnv(cBox, clientEnv || {});
+    if (stack.clientDisplay) {
+      env.DISPLAY = stack.clientDisplay.name;
+      // The display is X11 whatever the desktop this was started from is, and it
+      // lets this account in without the cookie of that one.
+      for (const name of ['WAYLAND_DISPLAY', 'XDG_SESSION_TYPE', 'XAUTHORITY']) delete env[name];
+      U.log(`client has display ${env.DISPLAY} (${stack.clientDisplay.monitors} monitor(s))`);
+    }
+    stack.clientEnv = env;
+    const launchClient = (logName, args = []) =>
       A.launchApp({
         appDir: client.dir,
         exe: clientExe || undefined,
         sandbox: cBox,
-        logFile: path.join(cBox.dir, 'client.log'),
-        ...(clientEnv ? { env: A.sandboxEnv(cBox, clientEnv) } : {}),
-      })
+        args,
+        logFile: path.join(cBox.dir, logName),
+        env,
+        prefix: clientPrefix,
+      });
+    // Started a second time, the client opens its window in the one that runs and
+    // leaves again.
+    stack.openClientWindow = async () => {
+      const second = launchClient('second-start.log');
+      if (!(await U.poll(() => second.exited, 20000))) await A.killApp(second);
+    };
+    stack.clientStartedAt = Date.now();
+    stack.clientLaunch = launchClient(
+      'client.log',
+      clientDevtools ? [`--remote-debugging-port=${clientDevtools}`] : []
     );
+    launches.push(stack.clientLaunch);
     return stack;
   } catch (err) {
     await stack.stop();

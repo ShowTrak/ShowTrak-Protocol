@@ -6,13 +6,14 @@ still work together, especially the rule that a new Server must keep working wit
 the older Clients, SDK, Companion modules and QLab definitions people already have
 installed.
 
-| Script             | What it checks                                                                                                                                                                                                                                                    | Needs                     |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
-| `interop.js`       | One Server + one Client adopted by it: the client comes online, telemetry reaches an `/sdk` subscriber, scripts deploy, run and fail properly, the execution console streams output, nothing dies, and neither log shows rejections or crashes. Any version pair. | Server + Client           |
-| `matrix.js`        | `interop.js` for every pairing an upgrade produces: new + new, new Server + older Clients, older Servers + new Client.                                                                                                                                            | Server + Client, x2       |
-| `companion/run.js` | Released Companion modules and the new one against a live Server and Client: connection, variables, feedbacks, actions, executions, alerts, and that an API key never gets device-only pushes.                                                                    | Server + Client + modules |
-| `qlab/check.js`    | Every OSC message the QLab definition can send (all menu combinations, every Monitor action) is accepted by the Server's routes, action catalogue and argument rules. Static, no Electron.                                                                        | Server (built) + NDD file |
-| `perf/`            | CPU, memory and traffic harnesses for Server (simulated clients) and Client. Run by hand on a Mac; see [perf/README.md](perf/README.md).                                                                                                                          | macOS                     |
+| Script                   | What it checks                                                                                                                                                                                                                                                    | Needs                     |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `interop.js`             | One Server + one Client adopted by it: the client comes online, telemetry reaches an `/sdk` subscriber, scripts deploy, run and fail properly, the execution console streams output, nothing dies, and neither log shows rejections or crashes. Any version pair. | Server + Client           |
+| `matrix.js`              | `interop.js` for every pairing an upgrade produces: new + new, new Server + older Clients, older Servers + new Client.                                                                                                                                            | Server + Client, x2       |
+| `companion/run.js`       | Released Companion modules and the new one against a live Server and Client: connection, variables, feedbacks, actions, executions, alerts, and that an API key never gets device-only pushes.                                                                    | Server + Client + modules |
+| `qlab/check.js`          | Every OSC message the QLab definition can send (all menu combinations, every Monitor action) is accepted by the Server's routes, action catalogue and argument rules. Static, no Electron.                                                                        | Server (built) + NDD file |
+| `remote-desktop-link.js` | Remote Desktop over a slow, lossy line: how soon the first picture is there, how far it is behind, what Auto settles on, and that the client stays online. By hand; see [Remote Desktop](#remote-desktop).                                                        | Linux, sudo               |
+| `perf/`                  | CPU, memory and traffic harnesses for Server (simulated clients) and Client. Run by hand on a Mac; see [perf/README.md](perf/README.md).                                                                                                                          | macOS                     |
 
 Each script exits 0 when every check passes, 1 when one fails and 2 when the run
 itself broke, and prints one `PASS` / `FAIL` / `SKIP` line per check. Checks a
@@ -96,6 +97,40 @@ Every case also checks that the setting can be switched from the Script Manager,
 that an ordinary script is never started by the helper, and that nothing runs as
 administrator over an unencrypted connection. `--elevation direct` works for a
 Client run from source only: a packaged Client ignores it.
+
+## Remote Desktop
+
+From Server 3.38.1 and Client 3.32.1, `interop.js` opens the client's screen in the
+Server's own window and works it the way an operator would: it looks at the pixels of
+the picture, and clicks and types on it. For that it has to know what is on the
+client's screen, and the Server's window must not cover it, so the client gets a
+display of its own:
+
+| The machine                      | What is checked                                                                                        |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Linux with Xorg's dummy driver   | Everything, on a client with two monitors of different sizes.                                          |
+| Linux with only Xvfb             | The same, but for the checks that need a second monitor.                                               |
+| macOS, Windows, or none of these | That a session opens, shows a picture and leaves nothing running, or that it is refused with a reason. |
+
+```sh
+sudo apt-get install --no-install-recommends \
+  xvfb xserver-xorg-core xserver-xorg-video-dummy x11-xserver-utils
+```
+
+Taking control needs the Client's own program, which is written in Rust and is not
+part of `npm run build`: run `npm run build:native` in the Client once (`prepare.js`
+does, where there is Rust). Without it those checks are skipped. The run also leaves
+`remote-desktop-*.png` in its work dir: the Server's window with a live session, in
+control, and the wall.
+
+What it is like on a bad line is measured by hand, not in CI. The client is put into
+a network namespace behind a pair of virtual interfaces that `tc netem` slows down;
+no real interface is touched, and it is all removed at the end:
+
+```sh
+xvfb-run -a node remote-desktop-link.js --server ../../ShowTrakServer \
+  --client ../../ShowTrakClient --lines 1000/80/1,300/150/0   # kbit/s, ms, % lost
+```
 
 ## How a run is sandboxed
 

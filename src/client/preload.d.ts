@@ -10,6 +10,7 @@
 //   - The launch countdown window: `window.LaunchCountdownAPI`, plus the
 //     script name and countdown in its query string.
 
+import type { RemoteDesktopMode } from '../remote-desktop';
 import type { AppUpdateStatus, Result, Unsubscribe, UpdateChannel } from '../app';
 import type { RunningApplicationsState, RunningApplicationsStatus } from '../telemetry';
 import type { ClientProfile } from './profile';
@@ -110,6 +111,49 @@ export interface NetworkUsage {
   Sent: number;
 }
 
+/** A macOS permission, given by hand in System Settings. */
+export type RemoteDesktopPermission = 'screen-recording' | 'accessibility';
+
+/** One thing the guided setup of Remote Desktop asks for at this machine. */
+export type RemoteDesktopSetupStep = RemoteDesktopPermission | 'service';
+
+/** What the guided setup is turning on, and all its steps, finished ones included. */
+export interface RemoteDesktopSetup {
+  Mode: Exclude<RemoteDesktopMode, 'off'>;
+  Steps: RemoteDesktopSetupStep[];
+}
+
+/**
+ * Remote Desktop on this machine, as the config window shows it (Client
+ * 3.32.1+): what the server may do, and what is still missing for it.
+ */
+export interface RemoteDesktopStatus {
+  Mode: RemoteDesktopMode;
+  /** One line on where things stand on this machine. */
+  Detail: string;
+  /** False where nothing done at this machine now makes it work (`Detail` says why). */
+  Supported: boolean;
+  /**
+   * What somebody still has to approve at this machine for each choice. It does not
+   * work without the macOS permissions; without the Windows service it does, but
+   * not everywhere.
+   */
+  Missing: { control: RemoteDesktopSetupStep[]; view: RemoteDesktopSetupStep[] };
+  /** macOS: its version, because System Settings differs in each. Null elsewhere. */
+  MacVersion: string | null;
+  /** The setup that was under way when this app was restarted for it. */
+  Resume: RemoteDesktopSetup | null;
+  /**
+   * Windows: the service that reaches UAC prompts and the lock screen. Null
+   * where there is no such thing.
+   */
+  Service: {
+    State: 'installed' | 'not-installed' | 'update-needed';
+    /** True while an install or a removal is waiting on the system's approval. */
+    Busy: boolean;
+  } | null;
+}
+
 /** Everything the config window needs to paint its first frame (`Loaded`). */
 export interface LoadedSnapshot {
   Profile: ClientProfile;
@@ -121,6 +165,7 @@ export interface LoadedSnapshot {
   UpdateChannel: UpdateChannel;
   /** Whether the server may open a Live Terminal on this machine. */
   TerminalAllowed: boolean;
+  RemoteDesktop: RemoteDesktopStatus;
   Elevation: ElevationStatus;
 }
 
@@ -150,6 +195,39 @@ export interface InvokeMap {
    * session that is open. Answers the value now in force.
    */
   'Terminal:SetAllowed': { Args: [Allowed: boolean]; Result: IpcResult<boolean> };
+  /**
+   * What the server may do with this machine's screen. Applies at once: `view`
+   * lets go of control, `off` ends the session. Refused while a permission it
+   * takes is missing.
+   */
+  'RemoteDesktop:SetMode': {
+    Args: [Mode: RemoteDesktopMode];
+    Result: IpcResult<RemoteDesktopStatus>;
+  };
+  /**
+   * macOS: ask for a permission, and open the page of System Settings where it is
+   * given. The setup is remembered for a few minutes, because macOS may restart
+   * this app for it.
+   */
+  'RemoteDesktop:OpenPermission': {
+    Args: [Permission: RemoteDesktopPermission, Setup: RemoteDesktopSetup];
+    Result: IpcResult<true>;
+  };
+  /** Look again. The setup asks while it waits for a permission; this only reads. */
+  'RemoteDesktop:Check': { Args: []; Result: IpcResult<RemoteDesktopStatus> };
+  /** macOS: take one picture and throw it away, to see that it works. */
+  'RemoteDesktop:TestPicture': { Args: []; Result: IpcResult<true> };
+  /** Restart this app, and go on with the setup afterwards. */
+  'RemoteDesktop:RestartForSetup': {
+    Args: [Setup: RemoteDesktopSetup];
+    Result: IpcResult<true>;
+  };
+  /** The setup is over, finished or not: there is nothing to go on with. */
+  'RemoteDesktop:EndSetup': { Args: []; Result: IpcResult<true> };
+  /** Windows: install (or update) the desktop service. Asks for approval here. */
+  'RemoteDesktop:InstallService': { Args: []; Result: IpcResult<RemoteDesktopStatus> };
+  /** Windows: remove the desktop service. */
+  'RemoteDesktop:RemoveService': { Args: []; Result: IpcResult<RemoteDesktopStatus> };
   /**
    * Install the administrator helper. Asks for an administrator's approval at
    * this machine; answers how things stand once that is over.
@@ -185,6 +263,7 @@ export interface PushMap {
   ServerRecoveryStatus: [Status: ServerRecoveryStatus];
   ServerLinkStatus: [Status: ServerLinkStatus];
   ElevationStatus: [Status: ElevationStatus];
+  RemoteDesktopStatus: [Status: RemoteDesktopStatus];
 }
 
 /** The config window's subscribe allowlist (SUBSCRIBE_CHANNELS in src/preload.ts). */
@@ -207,6 +286,21 @@ export interface ClientPreloadAPI {
   InstallAppUpdate(): Promise<IpcResult<true>>;
   /** Allow or refuse Live Terminal sessions from the server. */
   SetTerminalAllowed(Allowed: boolean): Promise<IpcResult<boolean>>;
+  /** What the server may do with this machine's screen. */
+  SetRemoteDesktopMode(Mode: RemoteDesktopMode): Promise<IpcResult<RemoteDesktopStatus>>;
+  /** Ask for a permission and open its page of System Settings (macOS). */
+  OpenRemoteDesktopPermission(
+    Permission: RemoteDesktopPermission,
+    Setup: RemoteDesktopSetup
+  ): Promise<IpcResult<true>>;
+  CheckRemoteDesktop(): Promise<IpcResult<RemoteDesktopStatus>>;
+  TestRemoteDesktopPicture(): Promise<IpcResult<true>>;
+  RestartForRemoteDesktopSetup(Setup: RemoteDesktopSetup): Promise<IpcResult<true>>;
+  EndRemoteDesktopSetup(): Promise<IpcResult<true>>;
+  /** Install or update the desktop service (Windows; asks for approval here). */
+  InstallRemoteDesktopService(): Promise<IpcResult<RemoteDesktopStatus>>;
+  RemoveRemoteDesktopService(): Promise<IpcResult<RemoteDesktopStatus>>;
+  OnRemoteDesktopStatus(callback: (status: RemoteDesktopStatus) => void): Unsubscribe;
   /** Install the administrator helper (asks for approval at this machine). */
   InstallAdministratorHelper(): Promise<IpcResult<ElevationStatus>>;
   /** Remove the administrator helper (asks for approval at this machine). */
@@ -238,6 +332,15 @@ export interface ClientPreloadChannels {
   SetUpdateChannel: 'AppUpdate:SetChannel';
   InstallAppUpdate: 'AppUpdate:Install';
   SetTerminalAllowed: 'Terminal:SetAllowed';
+  SetRemoteDesktopMode: 'RemoteDesktop:SetMode';
+  OpenRemoteDesktopPermission: 'RemoteDesktop:OpenPermission';
+  CheckRemoteDesktop: 'RemoteDesktop:Check';
+  TestRemoteDesktopPicture: 'RemoteDesktop:TestPicture';
+  RestartForRemoteDesktopSetup: 'RemoteDesktop:RestartForSetup';
+  EndRemoteDesktopSetup: 'RemoteDesktop:EndSetup';
+  InstallRemoteDesktopService: 'RemoteDesktop:InstallService';
+  RemoveRemoteDesktopService: 'RemoteDesktop:RemoveService';
+  OnRemoteDesktopStatus: 'RemoteDesktopStatus';
   InstallAdministratorHelper: 'Elevation:Install';
   RemoveAdministratorHelper: 'Elevation:Remove';
   GetNetworkUsage: 'Network:Usage';

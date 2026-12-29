@@ -537,6 +537,11 @@ export interface ServerCapabilities {
    * client reports `ElevationAvailability` only to a server that says so.
    */
   Elevation?: boolean;
+  /**
+   * Whether the server understands the Remote Desktop events (Server 3.38.1+).
+   * A client reports `RemoteDesktopAvailability` only to a server that says so.
+   */
+  RemoteDesktop?: boolean;
 }
 
 /**

@@ -35,6 +35,18 @@ import type {
   TerminalSessionID,
   TerminalSessionView,
 } from './terminal';
+import type {
+  RemoteDesktopEventPush,
+  RemoteDesktopExitPush,
+  RemoteDesktopFramePush,
+  RemoteDesktopInputEvent,
+  RemoteDesktopOpenOptions,
+  RemoteDesktopQuality,
+  RemoteDesktopSessionID,
+  RemoteDesktopSessionView,
+  RemoteDesktopStillPush,
+  RemoteDesktopWallRequest,
+} from './remote-desktop';
 import type { ClientVariableView, VariableView } from './variables';
 import type {
   AlertActionType,
@@ -700,6 +712,46 @@ export interface ShowTrakAPI {
   CloseTerminal(SessionID: TerminalSessionID): Promise<unknown>;
   OnTerminalOutput(callback: (output: TerminalOutputPush) => void): Unsubscribe;
   OnTerminalExit(callback: (exit: TerminalExitPush) => void): Unsubscribe;
+
+  // ---- Remote Desktop ------------------------------------------------------
+  // One monitor of a client, live (Server 3.38.1+, Client 3.32.1+). Desktop
+  // only: the Web UI and ShowTrak Remote are refused. One session per client;
+  // opening another ends the first, which is also how the monitor is changed.
+  // Frames, events and the exit arrive only in the window that opened the
+  // session. A session opens showing the screen, never in control.
+  OpenRemoteDesktop(
+    UUID: string,
+    Options?: RemoteDesktopOpenOptions
+  ): Promise<ResultTuple<RemoteDesktopSessionView>>;
+  CloseRemoteDesktop(SessionID: RemoteDesktopSessionID): Promise<unknown>;
+  /** Take or let go of control. The answer arrives as a `control` event. */
+  SetRemoteDesktopControl(SessionID: RemoteDesktopSessionID, On: boolean): Promise<unknown>;
+  SetRemoteDesktopQuality(
+    SessionID: RemoteDesktopSessionID,
+    Quality: RemoteDesktopQuality
+  ): Promise<unknown>;
+  /** Mouse and keyboard, in order. Dropped unless the session is in control. */
+  SendRemoteDesktopInput(
+    SessionID: RemoteDesktopSessionID,
+    Events: RemoteDesktopInputEvent[]
+  ): void;
+  /** Ctrl+Alt+Del. */
+  SendRemoteDesktopSecureAttention(SessionID: RemoteDesktopSessionID): Promise<unknown>;
+  /** This frame has been drawn (or thrown away): the client may send more. */
+  AckRemoteDesktopFrame(SessionID: RemoteDesktopSessionID, Seq: number): void;
+  /** The decoder lost its place and needs a frame it can start from. */
+  RequestRemoteDesktopKeyframe(SessionID: RemoteDesktopSessionID): void;
+  OnRemoteDesktopFrame(callback: (frame: RemoteDesktopFramePush) => void): Unsubscribe;
+  OnRemoteDesktopEvent(callback: (event: RemoteDesktopEventPush) => void): Unsubscribe;
+  OnRemoteDesktopExit(callback: (exit: RemoteDesktopExitPush) => void): Unsubscribe;
+  /** Open the wall of client screens in its own window, or bring it to the front. */
+  OpenRemoteDesktopWall(): Promise<ResultTuple<boolean>>;
+  /**
+   * What the calling window's wall is showing now. Pictures arrive as stills
+   * until it is set again, set to null, or the window closes.
+   */
+  SetRemoteDesktopWall(Request: RemoteDesktopWallRequest | null): Promise<ResultTuple<boolean>>;
+  OnRemoteDesktopStill(callback: (still: RemoteDesktopStillPush) => void): Unsubscribe;
 
   // ---- Live levels ----------------------------------------------------------
   // Audio meters for the checks on one monitor that have live levels turned on,
