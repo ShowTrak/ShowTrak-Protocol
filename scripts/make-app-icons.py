@@ -16,6 +16,10 @@ with transparent corners:
                  it. Since macOS 26 the system rounds every icon itself and draws
                  this one as it draws a full square; on an older macOS, which
                  does not, it is what makes the icon round.
+
+The fine grid of the beta artwork disappears in a small icon, and a beta would
+look like a full release in the taskbar. So up to 48 pixels only the grid's large
+squares are drawn, faintly, on whole pixels, behind the mark.
 """
 import math
 import sys
@@ -28,6 +32,10 @@ MAC_BODY = 824
 EXPONENT = 5.0
 SUPERSAMPLING = 4
 ICO_SIZES = (16, 24, 32, 48, 64, 128, 256)
+SMALL_ICO_SIZES = tuple(size for size in ICO_SIZES if size <= 48)
+SMALL_MAC_SIZE = 32  # The only one that small in an .icns made by Pillow.
+GRID_SQUARES = 4
+GRID_OPACITY = 38  # Of 255.
 APPS = ("Server", "Client", "Timers", "Flow")
 
 
@@ -53,16 +61,46 @@ def squircle(art, width=SIZE):
     return Image.merge("RGBA", (r, g, b, ImageChops.multiply(a, squircle_mask(width))))
 
 
-def write_icons(art, images):
-    """icon.png, icon.ico and icon.icns in the folder `images`."""
+def small_beta(art, plain, width):
+    """The beta artwork for a small icon. `plain` is that of the full release: the
+    same picture without a grid, so what is white in it is the mark."""
+    r, g, b, _ = plain.split()
+    white = ImageChops.darker(ImageChops.darker(r, g), b)
+    mark = white.point(lambda v: max(0, min(255, (v - 90) * 255 // 130))).resize((width, width), Image.LANCZOS)
+    grid = Image.new("L", (width, width), 0)
+    draw = ImageDraw.Draw(grid)
+    line = 2 if width >= 48 else 1
+    for i in range(1, GRID_SQUARES):
+        at = round(width * i / GRID_SQUARES - line / 2)
+        draw.rectangle((at, 0, at + line - 1, width), fill=GRID_OPACITY)
+        draw.rectangle((0, at, width, at + line - 1), fill=GRID_OPACITY)
+    grid = ImageChops.multiply(grid, ImageChops.invert(mark))
+    white_tile = Image.new("RGBA", (width, width), (255, 255, 255, 255))
+    return squircle(Image.composite(white_tile, art.resize((width, width), Image.LANCZOS), grid), width)
+
+
+def write_icons(art, images, plain=None):
+    """icon.png, icon.ico and icon.icns in the folder `images`. A beta also gives
+    `plain`, the artwork of the full release, for its small sizes."""
     images.mkdir(parents=True, exist_ok=True)
     tile = squircle(art)
     tile.save(images / "icon.png", optimize=True)
-    tile.save(images / "icon.ico", sizes=[(s, s) for s in ICO_SIZES])
+    small = [small_beta(art, plain, s) for s in SMALL_ICO_SIZES] if plain else []
+    # Pillow shrinks the last picture it is given for the sizes that none of them has.
+    tile.save(images / "icon.ico", sizes=[(s, s) for s in ICO_SIZES], append_images=[*small, tile])
+    written = Image.open(images / "icon.ico").ico.sizes()
+    if written != {(s, s) for s in ICO_SIZES}:
+        sys.exit(f"{images / 'icon.ico'} has the sizes {sorted(written)}")
     mac = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
     margin = (SIZE - MAC_BODY) // 2
     mac.paste(squircle(art, MAC_BODY), (margin, margin))
-    mac.save(images / "icon.icns")
+    small = []
+    if plain:
+        body = round(SMALL_MAC_SIZE * MAC_BODY / SIZE)
+        margin = (SMALL_MAC_SIZE - body) // 2
+        small.append(Image.new("RGBA", (SMALL_MAC_SIZE, SMALL_MAC_SIZE), (0, 0, 0, 0)))
+        small[0].paste(small_beta(art, plain, body), (margin, margin))
+    mac.save(images / "icon.icns", append_images=small)
     return tile
 
 
@@ -78,12 +116,14 @@ def main():
     artwork, repositories = Path(sys.argv[1]), Path(sys.argv[2])
     for app in sys.argv[3:] or APPS:
         src = repositories / f"ShowTrak{app}" / "src"
+        plain = None
         for name, out in ((f"ShowTrak{app}-Filled.png", src), (f"ShowTrak{app}Beta.png", src / "beta")):
             art = Image.open(artwork / name).convert("RGBA")
             if art.size != (SIZE, SIZE):
                 sys.exit(f"{name} is {art.width} x {art.height}, not {SIZE} x {SIZE}")
-            tile = write_icons(art, out / "images")
             beta = out != src
+            tile = write_icons(art, out / "images", plain if beta else None)
+            plain = art
             if app == "Client":
                 # Its window has no About picture: the mark in the footer, beside
                 # the name and version, is what changes in a beta.
