@@ -102,7 +102,8 @@ Client run from source only: a packaged Client ignores it.
 `interop.js` also checks service monitoring where both apps have it: the Client's
 services arrive, one can be monitored, and it is a fault when it is not what it
 should be. On Linux, where the account has a systemd of its own, a service made for
-the check is stopped and started again too. Nothing of the machine's is touched.
+the check is stopped and started again too, by itself and by asking the Server to
+stop, start and restart it. Nothing of the machine's is touched.
 
 ## How a run is sandboxed
 
