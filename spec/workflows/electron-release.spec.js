@@ -308,9 +308,12 @@ test('each job can do what it could in the apps, and no more', () => {
   assert.deepEqual(Permissions('ci-gate'), ['actions: write']);
   assert.deepEqual(Permissions('preflight'), ['contents: read']);
   assert.deepEqual(Permissions('e2e'), ['contents: read']);
-  // The build's token was deliberately left as it was, and the release job
-  // creates the release: both take the workflow's contents: write.
-  for (const Name of ['release-meta', 'make', 'release']) {
+  // The build runs the code of every package the app is built with, so it can
+  // only read, and its token is not left on disk.
+  assert.deepEqual(Permissions('make'), ['contents: read']);
+  assert.match(NoComments(Job('make')), /^ {10}persist-credentials: false$/m);
+  // The release job creates the release: it takes the workflow's contents: write.
+  for (const Name of ['release-meta', 'release']) {
     assert.equal(Permissions(Name), null, Name);
   }
   // The token is used by the three jobs that talk to GitHub, and by no build step.
