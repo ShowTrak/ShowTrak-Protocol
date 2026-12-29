@@ -30,10 +30,22 @@ test('single and double quotes group, and are removed', () => {
   assert.deepEqual(ParseArgumentString('a "" b'), ['a', 'b']);
 });
 
-test('a backslash takes the next character literally', () => {
+test('a backslash before a quote, a space or a backslash takes it literally', () => {
   assert.deepEqual(ParseArgumentString('a\\ b'), ['a b']);
   assert.deepEqual(ParseArgumentString('\\"quoted\\"'), ['"quoted"']);
   assert.deepEqual(ParseArgumentString('C:\\\\Shows\\\\Main'), ['C:\\Shows\\Main']);
+});
+
+test('a Windows path can be typed as it is', () => {
+  assert.deepEqual(ParseArgumentString('C:\\Shows\\Main'), ['C:\\Shows\\Main']);
+  assert.deepEqual(ParseArgumentString('--in="C:\\My Shows\\Main" -v'), [
+    '--in=C:\\My Shows\\Main',
+    '-v',
+  ]);
+  // A network path starts with two, in quotes as well.
+  assert.deepEqual(ParseArgumentString('\\\\nas\\show'), ['\\\\nas\\show']);
+  assert.deepEqual(ParseArgumentString('"\\\\nas\\My Shows"'), ['\\\\nas\\My Shows']);
+  assert.deepEqual(ParseArgumentString('\\\\\\\\nas\\\\show'), ['\\\\nas\\show']);
 });
 
 test('a trailing lone backslash is kept', () => {

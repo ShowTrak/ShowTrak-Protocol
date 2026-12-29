@@ -10,9 +10,11 @@
  * Split a shell-style argument string into argv tokens.
  *
  * Whitespace separates tokens. Single and double quotes group (and are
- * removed), a backslash takes the next character literally, and a trailing
- * lone backslash is kept. Nothing is expanded: no variables, globs or
- * substitutions. Anything that is not a non-empty string gives no arguments.
+ * removed). A backslash before a quote, a space or another backslash takes that
+ * character literally; any other is kept, so a Windows path can be typed as it
+ * is, two at the start of a token (\\server\share) included. Nothing is expanded:
+ * no variables, globs or substitutions. Anything that is not a non-empty string
+ * gives no arguments.
  */
 export function ParseArgumentString(value: unknown): string[] {
   const input = String(value || '').trim();
@@ -40,7 +42,15 @@ export function ParseArgumentString(value: unknown): string[] {
       continue;
     }
     if (ch === '\\') {
-      escaping = true;
+      const next = input.charAt(i + 1);
+      if (current === '' && next === '\\' && /[^\s\\'"]/.test(input.charAt(i + 2))) {
+        current = '\\\\';
+        i += 1;
+      } else if (/[\s\\'"]/.test(next)) {
+        escaping = true;
+      } else {
+        current += ch;
+      }
       continue;
     }
 
@@ -73,7 +83,6 @@ export function ParseArgumentString(value: unknown): string[] {
     current += ch;
   }
 
-  if (escaping) current += '\\';
   pushCurrent();
   return args;
 }
