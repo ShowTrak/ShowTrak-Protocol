@@ -504,6 +504,95 @@ export interface StorageSnapshot {
   Volumes: StorageVolume[];
 }
 
+// --- Services ----------------------------------------------------------------
+//
+// The machine's background services: Windows services, systemd units, launchd
+// daemons and agents. Reported in full on connect and on a slow resync, and as a
+// `ServiceDelta` in between. Only sent to a server that says `Services` in its
+// `GetServerCapabilities` reply, which also accepts the delta.
+
+/**
+ * What a service is doing. `running` includes a systemd unit that did its work
+ * and stays active ("active (exited)"). `failed` is systemd's failed, and a
+ * launchd job or Windows service that is stopped after ending in an error.
+ * `unknown` is a service whose state could not be read; it is never a fault.
+ */
+export type ServiceState =
+  'running' | 'stopped' | 'starting' | 'stopping' | 'paused' | 'failed' | 'unknown';
+
+/** When the system starts a service by itself. */
+export type ServiceStartup = 'automatic' | 'delayed' | 'manual' | 'disabled';
+
+/**
+ * Whose service it is: the machine's (Windows services, systemd system units,
+ * LaunchDaemons) or the signed-in account's (systemd user units, LaunchAgents).
+ */
+export type ServiceScope = 'system' | 'user';
+
+export interface ClientService {
+  /**
+   * The system's own name: "Spooler", "cron.service", "com.example.agent". A
+   * service is identified by its scope and its case-insensitive name.
+   */
+  Name: string;
+  Scope: ServiceScope;
+  /** What the system calls it on screen ("Print Spooler"); null when it has nothing but its name. */
+  DisplayName: string | null;
+  State: ServiceState;
+  /** Null when it could not be read. */
+  Startup: ServiceStartup | null;
+  /** Main process, null when it has none or it is not known. Not a change by itself. */
+  Pid: number | null;
+  /** How it last ended, where the system says. Null otherwise. */
+  ExitCode: number | null;
+  /** Comes with the operating system (Apple's launchd jobs). Lets a list leave out hundreds of them. */
+  BuiltIn?: boolean;
+  /**
+   * The system hides (part of) this service from an ordinary account, and it
+   * was not read with administrator rights. `State` is then 'unknown' unless
+   * that much could be read.
+   */
+  NeedsAdministrator?: boolean;
+}
+
+/**
+ * How the client got at services an ordinary account may not read.
+ *   - `not-needed`     nothing on this machine is hidden from it
+ *   - `used`           read with administrator rights (the helper, or the client
+ *                      itself runs as administrator)
+ *   - `not-installed`  some need them, and the administrator helper is not installed
+ *   - `start-failed`   some need them, and the helper is installed but would not start
+ *   - `unsupported`    some need them, and this machine has no way to get them
+ *
+ * Unlike a script run as administrator this does not depend on the connection
+ * being encrypted: the client decides what is read, not the server.
+ */
+export type ServiceAdministratorAccess =
+  'not-needed' | 'used' | 'not-installed' | 'start-failed' | 'unsupported';
+
+/** Payload of the `Services` event: every service, replacing what was known. */
+export interface ServicesSnapshot {
+  SampledAt: number;
+  /** `Backend`: "windows", "systemd" or "launchd". `unsupported` where there is none of them. */
+  Status: CollectorStatus;
+  Administrator: ServiceAdministratorAccess;
+  /** Empty when `Status.State` is not 'ok', which never reads as "no services". */
+  Items: ClientService[];
+  /** The list was cut off at the client's limit. */
+  Truncated: boolean;
+}
+
+/** Payload of the `ServiceDelta` event. Also the keepalive, with both lists empty. */
+export interface ServiceDelta {
+  SampledAt: number;
+  Status: CollectorStatus;
+  Administrator: ServiceAdministratorAccess;
+  /** Services that are new or differ, whole. */
+  Changed: ClientService[];
+  /** Services that no longer exist. */
+  Removed: Pick<ClientService, 'Name' | 'Scope'>[];
+}
+
 /**
  * What a server tells a client it understands, in reply to
  * `GetServerCapabilities`.
@@ -537,6 +626,11 @@ export interface ServerCapabilities {
    * client reports `ElevationAvailability` only to a server that says so.
    */
   Elevation?: boolean;
+  /**
+   * Whether the server accepts `Services` and `ServiceDelta`. A client looks at
+   * its services only for a server that says so.
+   */
+  Services?: boolean;
 }
 
 /**

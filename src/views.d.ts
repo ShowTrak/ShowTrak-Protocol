@@ -20,6 +20,9 @@ import type {
   CollectorStatus,
   PowerStatusSnapshot,
   RunningApplicationsCapabilities,
+  ClientService,
+  ServiceAdministratorAccess,
+  ServiceScope,
   StorageVolume,
   TemperaturesSnapshot,
   ThermalState,
@@ -514,6 +517,59 @@ export interface RunningApplicationsView {
 }
 
 /**
+ * A monitored service. Emitted in `ClientView.CriticalServices`.
+ */
+export interface CriticalService {
+  /** `<Scope>:<name in lower case>` */
+  Key: string;
+  Name: string;
+  Scope: ServiceScope;
+  DisplayName: string | null;
+  Timestamp: number | null;
+  /**
+   * What it must be doing. 'running' faults when it is stopped, failed, paused
+   * or gone; 'stopped' faults when it is running (an updater that must not run
+   * during a show). On its way between the two is not a fault.
+   */
+  Expected: 'running' | 'stopped';
+}
+
+/** A service with what the server makes of it. */
+export interface ClientServiceView extends ClientService {
+  Key: string;
+  IsCritical: boolean;
+  /** Set when it is monitored. */
+  Expected?: 'running' | 'stopped';
+  /** Monitored, and no longer on the machine. */
+  Missing?: boolean;
+  /** Empty for a healthy or unmonitored service. */
+  Issues: string[];
+}
+
+/**
+ * `ClientView.ServiceStatus`. A machine can have hundreds of services, so the
+ * view carries only the monitored ones; the whole list is asked for when it is
+ * looked at (`GetClientServices`).
+ */
+export interface ServiceStatusView {
+  /** Null until this connection has reported its services. */
+  SampledAt: number | null;
+  Status: CollectorStatus;
+  Administrator: ServiceAdministratorAccess;
+  /** How many the machine has. */
+  TotalCount: number;
+  /** How many of them could not be (fully) read for want of administrator rights. */
+  NeedsAdministratorCount: number;
+  /**
+   * Goes up whenever anything in the whole list changed, so an open list knows
+   * to ask again. Not raised by a keepalive.
+   */
+  Revision: number;
+  /** The monitored ones, in the order of their names. */
+  Monitored: ClientServiceView[];
+}
+
+/**
  * The machine-wide checks a client can be monitored on, one card each in the
  * view modal. Every one is opt-in per client, exactly like a monitored display:
  * nothing is judged until an operator monitors it.
@@ -724,6 +780,9 @@ export interface ClientView {
   CriticalNetworkInterfaces?: CriticalNetworkInterface[];
   StorageStatus?: StorageStatusView;
   CriticalStorageVolumes?: CriticalStorageVolume[];
+  /** Absent or null for a client that has never reported its services. */
+  ServiceStatus?: ServiceStatusView | null;
+  CriticalServices?: CriticalService[];
 }
 
 /**
@@ -2076,6 +2135,14 @@ export interface ClientNetworkHistorySeries {
 /** One monitored storage volume's timeline; keyed by mount point. */
 export interface ClientStorageHistorySeries {
   MountPoint: string;
+  Name: string;
+  samples: HistorySample[];
+}
+
+/** One monitored service's timeline. */
+export interface ClientServiceHistorySeries {
+  /** CriticalService.Key */
+  Key: string;
   Name: string;
   samples: HistorySample[];
 }

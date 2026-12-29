@@ -9,6 +9,8 @@ import type {
   ClientDisplay,
   NetworkInterface,
   RunningApplicationsSnapshot,
+  ServiceDelta,
+  ServicesSnapshot,
   NetworkInterfaceDelta,
   DisplayDelta,
   ApplicationDelta,
@@ -97,6 +99,13 @@ export interface ClientToServerEvents {
    * a keepalive.
    */
   StorageVolumes: (snapshot: StorageSnapshot) => void;
+  /**
+   * Every background service. Only sent to a server that advertises `Services`:
+   * on connect, then on a slow resync.
+   */
+  Services: (snapshot: ServicesSnapshot) => void;
+  /** What changed among the services since the last report, or a keepalive. */
+  ServiceDelta: (delta: ServiceDelta) => void;
   /**
    * Ask what the server understands. A server that predates this event never
    * invokes the callback, which is how the client detects an older server and
