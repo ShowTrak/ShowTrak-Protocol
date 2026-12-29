@@ -68,17 +68,20 @@ while the count of frames is still within its limit.
 With `auto` the Server may start at `minimal` and change the preset right after the
 first frame, so a source must take a new preset at any moment of a session.
 
-| Preset     | Fits in   | Frames/s | Ceiling    |
-| ---------- | --------- | -------- | ---------- |
-| `sharp`    | 2560x1440 | 30       | 8 Mbit/s   |
-| `balanced` | 1920x1080 | 20       | 3 Mbit/s   |
-| `low`      | 1280x720  | 10       | 800 kbit/s |
-| `minimal`  | 960x540   | 4        | 300 kbit/s |
+| Preset     | Shown as | Fits in   | Frames/s | Ceiling    |
+| ---------- | -------- | --------- | -------- | ---------- |
+| `sharp`    | High     | 2560x1440 | 30       | 8 Mbit/s   |
+| `balanced` | Medium   | 1920x1080 | 20       | 3 Mbit/s   |
+| `low`      | Low      | 1280x720  | 10       | 800 kbit/s |
+| `minimal`  | Very Low | 960x540   | 4        | 300 kbit/s |
 
 The picture keeps the monitor's shape, is never enlarged, and has an even width
 and height. A portrait monitor fits in the same box turned on its side.
 
 `auto` exists only on the server, which moves the preset.
+
+A session can move from one of the server's windows to another. The source is not
+told: it sees its frames acknowledged and is asked for a key frame.
 
 Both ends send a WebSocket ping every 5 seconds and hang up after 15 seconds
 without hearing anything.

@@ -253,6 +253,11 @@ export interface ClientRemoteDesktopView {
   SecureDesktop: RemoteDesktopSecureDesktop | null;
   /** True while a live session is open on this client. */
   Active: boolean;
+  /**
+   * The server is showing this client in a window of its own. Absent means no. One
+   * at most for each client, and it stays when its session ends.
+   */
+  Popout?: boolean;
 }
 
 export interface RemoteDesktopOpenOptions {
@@ -270,6 +275,12 @@ export interface RemoteDesktopSessionView {
   Control: boolean;
   ControlReason: RemoteDesktopControlBlock | null;
   SecureDesktop: RemoteDesktopSecureDesktop | null;
+}
+
+/** A session that was open in one window and goes on in another. */
+export interface RemoteDesktopTakenOver extends RemoteDesktopSessionView {
+  /** The operator is in control, or has asked for it: a `control` event says which. */
+  InControl: boolean;
 }
 
 /** Pushed to the UI: one compressed frame, in order. */
@@ -297,7 +308,11 @@ export type RemoteDesktopEventPush = { SessionID: RemoteDesktopSessionID } & (
 /** Pushed to the UI when a session is over, for any reason. */
 export interface RemoteDesktopExitPush {
   SessionID: RemoteDesktopSessionID;
-  /** A `RemoteDesktopExitInfo.Reason`, or `window-closed`, `server-closed`, `feature-disabled`. */
+  /**
+   * A `RemoteDesktopExitInfo.Reason`, or `window-closed`, `server-closed`,
+   * `feature-disabled`, `client-removed`; or `moved`, when the session goes on in
+   * another window and is over for this one only.
+   */
   Reason: string;
   Error: string | null;
 }

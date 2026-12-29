@@ -45,6 +45,7 @@ import type {
   RemoteDesktopSessionID,
   RemoteDesktopSessionView,
   RemoteDesktopStillPush,
+  RemoteDesktopTakenOver,
   RemoteDesktopWallRequest,
 } from './remote-desktop';
 import type { ClientVariableView, VariableView } from './variables';
@@ -724,6 +725,17 @@ export interface ShowTrakAPI {
     Options?: RemoteDesktopOpenOptions
   ): Promise<ResultTuple<RemoteDesktopSessionView>>;
   CloseRemoteDesktop(SessionID: RemoteDesktopSessionID): Promise<unknown>;
+  /**
+   * Show a client in a window of its own, or bring the one it has to the front. A
+   * session that is open goes on there. `ScreenNumber` is for when none is.
+   */
+  PopOutRemoteDesktop(UUID: string, ScreenNumber?: number | null): Promise<ResultTuple<boolean>>;
+  /**
+   * Go on in the calling window with the session that is open on a client, which
+   * the client does not notice. The window that had it is told `moved`, and a window
+   * of the client's own closes. Null when no session is open: open one.
+   */
+  TakeOverRemoteDesktop(UUID: string): Promise<ResultTuple<RemoteDesktopTakenOver>>;
   /** Take or let go of control. The answer arrives as a `control` event. */
   SetRemoteDesktopControl(SessionID: RemoteDesktopSessionID, On: boolean): Promise<unknown>;
   SetRemoteDesktopQuality(
