@@ -307,13 +307,6 @@ export function CreateAppUpdates(Options: AppUpdatesOptions): AppUpdates {
           }
         });
 
-      // Close/dismiss.
-      $('#APP_UPDATE_LATER_BTN')
-        .off('click')
-        .on('click', () => {
-          $('#' + MODAL_ID).modal('hide');
-        });
-
       // The floating bar opens the modal; it hides while the modal is up and
       // comes back if the modal is dismissed mid-download.
       $('#APP_UPDATE_FLOAT')
