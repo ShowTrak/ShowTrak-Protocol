@@ -1,6 +1,6 @@
 // The asset build steps: scripts/lib/copy-dir.js, scripts/copy-assets.js,
-// scripts/build-css.js and scripts/copy-bootstrap-icons.js, each run against a
-// temp app root laid out as ShowTrak Server's and ShowTrak Timers' are.
+// scripts/lib/beta-art.js, scripts/build-css.js and
+// scripts/copy-bootstrap-icons.js, each run against a temp app root laid out as ShowTrak Server's and ShowTrak Timers' are.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -9,6 +9,7 @@ const path = require('node:path');
 
 const { copyDir } = require('../../scripts/lib/copy-dir');
 const { createAssetCopy } = require('../../scripts/copy-assets');
+const { isBetaVersion, appIcon } = require('../../scripts/lib/beta-art');
 const { buildCss } = require('../../scripts/build-css');
 const { copyBootstrapIcons } = require('../../scripts/copy-bootstrap-icons');
 
@@ -167,4 +168,73 @@ test('copy-bootstrap-icons fails when the package is missing or incomplete', (t)
     'node_modules/bootstrap-icons/font/bootstrap-icons.css': 'css',
   });
   assert.throws(() => copyBootstrapIcons({ root: Incomplete }), { code: 'ENOENT' });
+});
+
+/** An app root with beta artwork, at `version`. */
+const artRoot = (t, version, files = {}) =>
+  makeRoot(t, {
+    'package.json': JSON.stringify({ version }),
+    'src/images/icon.ico': 'ico',
+    'src/images/icon.png': 'png',
+    'src/UI/img/icon.png': 'splash',
+    'src/beta/images/icon.ico': 'beta ico',
+    'src/beta/images/icon.png': 'beta png',
+    'src/beta/UI/img/icon.png': 'beta splash',
+    ...files,
+  });
+
+function copyAssets(t, root) {
+  const { log } = console;
+  t.after(() => (console.log = log));
+  console.log = () => {};
+  createAssetCopy({ root, directories: ['UI', 'images'], bundles: [] }).main();
+  console.log = log;
+}
+
+test('a version with a pre-release part is a beta, in either spelling', () => {
+  for (const version of ['3.39.0-beta01', '0.2.0-beta.2']) assert.ok(isBetaVersion(version));
+  for (const version of ['3.39.0', '10.0.12', '', undefined]) assert.ok(!isBetaVersion(version));
+});
+
+test('a beta build ships the artwork in src/beta instead of the usual', (t) => {
+  const root = artRoot(t, '3.39.0-beta01');
+  copyAssets(t, root);
+  const dist = path.join(root, 'dist');
+  assert.deepEqual(listFiles(dist), ['UI/img/icon.png', 'images/icon.ico', 'images/icon.png']);
+  assert.equal(fs.readFileSync(path.join(dist, 'images/icon.ico'), 'utf8'), 'beta ico');
+  assert.equal(fs.readFileSync(path.join(dist, 'UI/img/icon.png'), 'utf8'), 'beta splash');
+});
+
+test('a full release ships the usual artwork, and none of the beta artwork', (t) => {
+  const root = artRoot(t, '3.39.0');
+  copyAssets(t, root);
+  const dist = path.join(root, 'dist');
+  assert.deepEqual(listFiles(dist), ['UI/img/icon.png', 'images/icon.ico', 'images/icon.png']);
+  assert.equal(fs.readFileSync(path.join(dist, 'images/icon.ico'), 'utf8'), 'ico');
+  assert.equal(fs.readFileSync(path.join(dist, 'UI/img/icon.png'), 'utf8'), 'splash');
+});
+
+test('beta artwork that replaces nothing fails the build', (t) => {
+  const root = artRoot(t, '3.39.0-beta01', { 'src/beta/UI/img/icno.png': 'typo' });
+  assert.throws(
+    () => copyAssets(t, root),
+    /src\/beta\/UI\/img\/icno\.png replaces nothing in dist/
+  );
+});
+
+test('the app is packaged with the icon that belongs to its version', (t) => {
+  const Repo = 'ShowTrak/ShowTrakServer';
+  const Raw = `https://raw.githubusercontent.com/${Repo}`;
+  assert.deepEqual(appIcon(artRoot(t, '3.39.0-beta01'), Repo), {
+    base: './src/beta/images/icon',
+    ico: './src/beta/images/icon.ico',
+    png: './src/beta/images/icon.png',
+    url: `${Raw}/v3.39.0-beta01/src/beta/images/icon.ico`,
+  });
+  assert.deepEqual(appIcon(artRoot(t, '3.39.0'), Repo), {
+    base: './src/images/icon',
+    ico: './src/images/icon.ico',
+    png: './src/images/icon.png',
+    url: `${Raw}/v3.39.0/src/images/icon.ico`,
+  });
 });

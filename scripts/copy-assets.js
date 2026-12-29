@@ -6,7 +6,8 @@
 // src/bridge_*.ts) into dist/. The renderer UI, the app's served web surface
 // and the image/icon assets are excluded from compilation and copied as they are,
 // but for the corners of the stylesheets (lib/squircle-css.js); their scripts
-// are bundled by build-renderer.js.
+// are bundled by build-renderer.js. In a beta build the pictures in src/beta/
+// then take the place of the usual ones (lib/beta-art.js).
 //
 // The app's scripts/copy-assets.js:
 //   const { BUNDLES } = require('./build-renderer');
@@ -20,6 +21,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { copyDir } = require('./lib/copy-dir');
+const { applyBetaArt } = require('./lib/beta-art');
 
 /**
  * @param {{ root: string, directories: string[], bundles: Array<{ outfile: string }> }} options
@@ -61,6 +63,8 @@ function createAssetCopy({ root, directories, bundles }) {
     console.log(
       `[copy-assets] Copied ${copied} static asset director${copied === 1 ? 'y' : 'ies'} into dist/`
     );
+    const replaced = applyBetaArt(root);
+    if (replaced) console.log(`[copy-assets] Beta build: replaced ${replaced} picture(s)`);
     return copied;
   }
 
