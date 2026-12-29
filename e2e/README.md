@@ -105,6 +105,12 @@ should be. On Linux, where the account has a systemd of its own, a service made 
 the check is stopped and started again too, by itself and by asking the Server to
 stop, start and restart it. Nothing of the machine's is touched.
 
+## Applications
+
+On Linux, where both apps have it, the Server also stops, starts and restarts a
+program made for the check, is told that it is still open when it ignores being asked
+to close, and then force stops it. An older Client is not asked anything.
+
 ## How a run is sandboxed
 
 - The app's `dist/` is copied into the work dir first (with `node_modules` linked),
