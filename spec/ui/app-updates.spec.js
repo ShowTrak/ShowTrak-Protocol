@@ -29,7 +29,6 @@ const MARKUP = `
     </div>
     <button id="APP_UPDATE_CHECK_BTN"></button>
     <button id="APP_UPDATE_INSTALL_BTN" class="d-none"></button>
-    <button id="APP_UPDATE_LATER_BTN"></button>
   </div>
   <div id="APP_UPDATE_FLOAT" class="d-none">
     <span id="APP_UPDATE_FLOAT_VERSION"></span><span id="APP_UPDATE_FLOAT_DETAIL"></span>
@@ -360,14 +359,6 @@ test('Install asks main to install, and a failure there is not fatal', async (t)
   Page.Dom.$('#APP_UPDATE_INSTALL_BTN').trigger('click');
   await settle();
   assert.equal(Warnings[0][0], '[NonFatal] AppUpdate:Install');
-});
-
-test('Later closes the modal', async (t) => {
-  const Page = setUp(t, 'Timers');
-  await Page.Updates.OpenAppUpdateModal(false);
-  Page.Dom.$('#APP_UPDATE_LATER_BTN').trigger('click');
-  assert.equal(Page.modalOpen(), false);
-  assert.deepEqual(Page.Dom.modalCalls.at(-1), [APP_UPDATE_MODAL_ID, 'hide']);
 });
 
 // --- The floating progress bar ------------------------------------------------------
