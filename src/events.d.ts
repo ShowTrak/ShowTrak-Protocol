@@ -3,6 +3,8 @@
 // server and the client SDK.
 
 import type {
+  ApplicationControlRequest,
+  ApplicationControlResult,
   HeartbeatPayload,
   SystemInfoPayload,
   USBDevice,
@@ -252,6 +254,18 @@ export interface ServerToClientEvents {
   ControlService: (
     request: ServiceControlRequest,
     callback: (result: ServiceControlResult) => void
+  ) => void;
+  /**
+   * Start, stop, force stop or restart an application. Only sent to a client whose
+   * `RunningApplicationsCapabilities.Control` is true. The client uses its
+   * administrator rights only where the application needs them, and only for a
+   * request over an encrypted connection. It acknowledges once the application is
+   * running or gone, or with why it is not: an application gets 10 seconds to
+   * close.
+   */
+  ControlApplication: (
+    request: ApplicationControlRequest,
+    callback: (result: ApplicationControlResult) => void
   ) => void;
   /**
    * Start a shell. Only sent to a client that reported `TerminalAvailability`

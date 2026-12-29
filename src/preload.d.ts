@@ -29,6 +29,8 @@ import type { ExecutionOutputView } from './execution';
 import type { ScriptCatalogEntry, ScriptWhitelistScope } from './scripts';
 import type { PendingAdoptionView } from './sdk';
 import type {
+  ApplicationControlRequest,
+  ApplicationControlResult,
   AudioLevelRequest,
   ServiceControlRequest,
   ServiceScope,
@@ -372,6 +374,15 @@ export interface ShowTrakAPI {
   SetClientAudioLevel(UUID: string, Request: AudioLevelRequest): Promise<ResultTuple<boolean>>;
   /** Start, stop or restart a service on the client machine. Resolves once it is done. */
   ControlClientService(UUID: string, Request: ServiceControlRequest): Promise<ResultTuple<boolean>>;
+  /**
+   * Start, stop, force stop or restart an application on the client machine.
+   * Resolves Ok with how it ended, also when it did not work; an error is a
+   * request that was never sent.
+   */
+  ControlClientApplication(
+    UUID: string,
+    Request: ApplicationControlRequest
+  ): Promise<ResultTuple<ApplicationControlResult>>;
   /** Manually record an extra MAC address against a client. Resolves Ok(true)
    *  when a new address was stored, Ok(false) when it was already on file. */
   AddClientMacAddress(UUID: string, MacAddress: string): Promise<ResultTuple<boolean>>;

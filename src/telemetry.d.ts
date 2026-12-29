@@ -147,6 +147,12 @@ export interface RunningApplicationItem {
    * instances, false means at least one of them is hung.
    */
   Responding?: boolean | null;
+  /**
+   * True when an instance runs with administrator rights the client's own account
+   * does not have, so that closing it takes them. Absent otherwise, and on
+   * clients that do not control applications.
+   */
+  Administrator?: boolean;
 }
 
 /**
@@ -161,6 +167,39 @@ export interface RunningApplicationsCapabilities {
   Responding: boolean;
   /** Which application owns the focused window. */
   Foreground: boolean;
+  /**
+   * The client answers `ControlApplication`. Absent on clients before 3.32.1,
+   * which have no handler for it.
+   */
+  Control?: boolean;
+}
+
+/**
+ * `stop` asks the application to close, as its own close button or Quit does, and
+ * never forces it. `force-stop` ends it at once, and what is unsaved in it is
+ * lost. `restart` is a `stop` and, once it has closed, a `start`.
+ */
+export type ApplicationAction = 'start' | 'stop' | 'force-stop' | 'restart';
+
+/** Server -> client request to start or stop one application, all its instances. */
+export interface ApplicationControlRequest {
+  /**
+   * As the client reported it. Never a path or a command: what is started is what
+   * the client itself saw running under that name, without its arguments.
+   */
+  Name: string;
+  Action: ApplicationAction;
+}
+
+export interface ApplicationControlResult {
+  Success: boolean;
+  /** Set when `Success` is false, in words for the operator. */
+  Error: string | null;
+  /**
+   * True when it was asked to close (`stop`, `restart`) and had not after the time
+   * it was given: it is still open, and may be asking about unsaved work.
+   */
+  StillRunning?: boolean;
 }
 
 /**
