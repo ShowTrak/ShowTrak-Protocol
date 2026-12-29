@@ -9,6 +9,8 @@ import type {
   ClientDisplay,
   NetworkInterface,
   RunningApplicationsSnapshot,
+  ServiceControlRequest,
+  ServiceControlResult,
   ServiceDelta,
   ServicesSnapshot,
   NetworkInterfaceDelta,
@@ -239,6 +241,18 @@ export interface ServerToClientEvents {
    * server times the request out and says so.
    */
   SetAudioLevel: (request: AudioLevelRequest, callback: (result: AudioLevelResult) => void) => void;
+  /**
+   * Start, stop or restart a service. Only sent to a client that reported
+   * `Services` on this connection, for a service in that list. What needs
+   * administrator rights is only asked over an encrypted connection, of a client
+   * that says it has them (`ElevationAvailability`); the client checks both
+   * again. It acknowledges once the service is there, or with why it is not;
+   * the new state arrives as a `ServiceDelta`.
+   */
+  ControlService: (
+    request: ServiceControlRequest,
+    callback: (result: ServiceControlResult) => void
+  ) => void;
   /**
    * Start a shell. Only sent to a client that reported `TerminalAvailability`
    * with `Available: true`. The client acknowledges with the shell it started,

@@ -593,6 +593,22 @@ export interface ServiceDelta {
   Removed: Pick<ClientService, 'Name' | 'Scope'>[];
 }
 
+export type ServiceAction = 'start' | 'stop' | 'restart';
+
+/** Server -> client request to start, stop or restart one service. */
+export interface ServiceControlRequest {
+  /** As the client reported it: the name of a service in its own list, nothing else. */
+  Name: string;
+  Scope: ServiceScope;
+  Action: ServiceAction;
+}
+
+export interface ServiceControlResult {
+  Success: boolean;
+  /** Set when `Success` is false, in words for the operator. */
+  Error: string | null;
+}
+
 /**
  * What a server tells a client it understands, in reply to
  * `GetServerCapabilities`.

@@ -28,7 +28,12 @@ import type {
 import type { ExecutionOutputView } from './execution';
 import type { ScriptCatalogEntry, ScriptWhitelistScope } from './scripts';
 import type { PendingAdoptionView } from './sdk';
-import type { AudioLevelRequest, ServiceScope, USBDevice } from './telemetry';
+import type {
+  AudioLevelRequest,
+  ServiceControlRequest,
+  ServiceScope,
+  USBDevice,
+} from './telemetry';
 import type {
   TerminalExitPush,
   TerminalOutputPush,
@@ -365,6 +370,8 @@ export interface ShowTrakAPI {
   GetClientSystemCheckHistory(UUID: string): Promise<ClientSystemCheckHistorySeries[]>;
   /** Change an endpoint's level and/or mute on the client machine. */
   SetClientAudioLevel(UUID: string, Request: AudioLevelRequest): Promise<ResultTuple<boolean>>;
+  /** Start, stop or restart a service on the client machine. Resolves once it is done. */
+  ControlClientService(UUID: string, Request: ServiceControlRequest): Promise<ResultTuple<boolean>>;
   /** Manually record an extra MAC address against a client. Resolves Ok(true)
    *  when a new address was stored, Ok(false) when it was already on file. */
   AddClientMacAddress(UUID: string, MacAddress: string): Promise<ResultTuple<boolean>>;
