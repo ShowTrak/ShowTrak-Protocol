@@ -97,6 +97,13 @@ that an ordinary script is never started by the helper, and that nothing runs as
 administrator over an unencrypted connection. `--elevation direct` works for a
 Client run from source only: a packaged Client ignores it.
 
+## Services
+
+`interop.js` also checks service monitoring where both apps have it: the Client's
+services arrive, one can be monitored, and it is a fault when it is not what it
+should be. On Linux, where the account has a systemd of its own, a service made for
+the check is stopped and started again too. Nothing of the machine's is touched.
+
 ## How a run is sandboxed
 
 - The app's `dist/` is copied into the work dir first (with `node_modules` linked),

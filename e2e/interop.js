@@ -18,6 +18,7 @@ const { rendererEval } = require('./lib/cdp');
 const { checkEncryption } = require('./lib/encryption');
 const { checkTerminal } = require('./lib/terminal');
 const { checkElevation } = require('./lib/elevation');
+const { checkServices } = require('./lib/services');
 
 const opts = U.parseArgs(process.argv.slice(2), {
   server: null,
@@ -273,6 +274,9 @@ async function main() {
       result,
       runScript: executionsOnSdk ? async () => (await runAndSettle('Console_Check')).exec : null,
     });
+
+    // --- Service monitoring ----------------------------------------------------------
+    await checkServices({ stack, checks, devtools, result, clientDir: opts.client });
 
     // --- Live Terminal (Server 3.38+, Client 3.32+) ---------------------------------
     await checkTerminal({ stack, checks, devtools, result, mode: opts.elevation });
