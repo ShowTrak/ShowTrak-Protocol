@@ -12,18 +12,18 @@ import type {
   FileTransferTotals,
 } from '@showtrak/protocol';
 
-const MESSAGE_FRAME = 1;
-const DATA_FRAME = 2;
-const FRAME_HEADER_BYTES = 5;
+export const MESSAGE_FRAME = 1;
+export const DATA_FRAME = 2;
+export const FRAME_HEADER_BYTES = 5;
 /** In front of a file's contents: the frame's header, the file and the position. */
 export const DATA_HEADER_BYTES = FRAME_HEADER_BYTES + 12;
 /** The most of a file in one frame. */
 export const MAX_DATA_BYTES = 1024 * 1024;
-const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
+export const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
 
 const PING_MS = 3_000;
 // The network gives no sign of a cable that was pulled out.
-const SILENT_MS = 12_000;
+export const SILENT_MS = 12_000;
 /** What the other end gets to close a connection as well. */
 const CLOSE_MS = 5_000;
 

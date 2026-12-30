@@ -60,6 +60,7 @@ import type {
   FileConflicts,
   FileJobID,
   FileJobView,
+  FileCarryWish,
   FileJobWish,
   FileReply,
   FileRequest,
@@ -867,6 +868,8 @@ export interface ShowTrakAPI {
     Paths: string[],
     Choose: boolean
   ): Promise<ResultTuple<FileTransferView | null>>;
+  /** From another client straight into a folder of this one. Starts at once. */
+  CarryFiles(UUID: string, Wish: FileCarryWish): Promise<ResultTuple<FileTransferView>>;
   /** Show what a transfer brought in this machine's file browser. */
   ShowDownload(TransferID: FileTransferID): Promise<unknown>;
   /** Copy, move or delete there. */

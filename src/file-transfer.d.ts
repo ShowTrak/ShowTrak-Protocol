@@ -115,6 +115,12 @@ export type FileTransferFailure = 'space' | 'cancelled' | 'lost' | 'refused' | '
 export type FileTransferState =
   'counting' | 'ready' | 'waiting' | 'connecting' | 'running' | 'resuming' | 'done' | 'failed';
 
+/** One of the two clients of a transfer between them. */
+export interface FileTransferParty {
+  UUID: string;
+  Name: string;
+}
+
 /** A transfer, as the windows of the server are told of it. */
 export interface FileTransferView {
   TransferID: FileTransferID;
@@ -122,6 +128,11 @@ export interface FileTransferView {
   UUID: string;
   Purpose: FileTransferPurpose;
   Direction: FileTransferDirection;
+  /**
+   * From one client to another, by way of the server. `UUID` is the one that receives.
+   * With `Move`, what was sent goes to the bin of the other once all of it arrived.
+   */
+  Between?: { From: FileTransferParty; To: FileTransferParty; Move: boolean };
   State: FileTransferState;
   /** What it is, when it is one file or folder. */
   Name: string | null;

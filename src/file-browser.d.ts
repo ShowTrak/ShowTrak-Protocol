@@ -180,6 +180,19 @@ export interface FileJobView extends FileJobProgress {
 /** What a window asks of `StartFileJob`. */
 export type FileJobWish = Omit<FileJobRequest, 'JobID'>;
 
+/** What a window asks of `CarryFiles`: files of one client into a folder of another. */
+export interface FileCarryWish {
+  /** The client they are on. */
+  From: string;
+  /** Absolute paths there. */
+  Paths: string[];
+  /** On the client that is to have them. */
+  Folder: string;
+  Conflicts: FileConflicts;
+  /** Once all of it arrived, the originals go to the bin. */
+  Move: boolean;
+}
+
 /** Why the files of a client cannot be looked through. */
 export type FilesBlockReason = 'client-disabled' | 'unencrypted' | 'unsupported';
 
