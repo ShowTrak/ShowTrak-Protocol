@@ -28,7 +28,14 @@ import type {
 import type { ExecutionOutputView } from './execution';
 import type { ScriptCatalogEntry, ScriptWhitelistScope } from './scripts';
 import type { PendingAdoptionView } from './sdk';
-import type { AudioLevelRequest, USBDevice } from './telemetry';
+import type {
+  ApplicationControlRequest,
+  ApplicationControlResult,
+  AudioLevelRequest,
+  ServiceControlRequest,
+  ServiceScope,
+  USBDevice,
+} from './telemetry';
 import type {
   TerminalExitPush,
   TerminalOutputPush,
@@ -65,6 +72,8 @@ import type {
   ClientAudioHistorySeries,
   ClientPatch,
   ClientNetworkHistorySeries,
+  ClientServiceHistorySeries,
+  ClientServiceView,
   ClientStorageHistorySeries,
   ClientDisplayHistorySeries,
   ClientUSBHistorySeries,
@@ -227,6 +236,13 @@ export interface CriticalStorageVolumePayload {
   RequireHealthy?: boolean;
 }
 
+/** Payload of `MarkClientServiceCritical`. An omitted `Expected` keeps its value ('running' at first). */
+export interface CriticalServicePayload {
+  Name: string;
+  Scope: ServiceScope;
+  Expected?: 'running' | 'stopped';
+}
+
 /**
  * The preload API exposed on `window.API`.
  *
@@ -295,6 +311,9 @@ export interface ShowTrakAPI {
   GetClientAudioHistory(UUID: string): Promise<ClientAudioHistorySeries[]>;
   GetClientNetworkHistory(UUID: string): Promise<ClientNetworkHistorySeries[]>;
   GetClientStorageHistory(UUID: string): Promise<ClientStorageHistorySeries[]>;
+  GetClientServiceHistory(UUID: string): Promise<ClientServiceHistorySeries[]>;
+  /** Every service of a client, monitored or not (see ServiceStatusView). Null when none were reported. */
+  GetClientServices(UUID: string): Promise<ClientServiceView[] | null>;
   UpdateClient(UUID: string, Data: Record<string, unknown>): Promise<ResultTuple<unknown>>;
   MarkClientUSBDeviceCritical(
     UUID: string,
@@ -347,6 +366,13 @@ export interface ShowTrakAPI {
     UUID: string,
     MountPoint: string
   ): Promise<ResultTuple<unknown>>;
+  /** Monitor a service, or change what it is expected to be doing. */
+  MarkClientServiceCritical(
+    UUID: string,
+    Service: CriticalServicePayload
+  ): Promise<ResultTuple<unknown>>;
+  /** `Key`: CriticalService.Key */
+  RemoveClientServiceCritical(UUID: string, Key: string): Promise<ResultTuple<unknown>>;
   /** Monitor a system check (CPU, memory, uptime, power, thermal), or change its conditions. */
   MarkClientSystemCheck(
     UUID: string,
@@ -359,6 +385,17 @@ export interface ShowTrakAPI {
   GetClientSystemCheckHistory(UUID: string): Promise<ClientSystemCheckHistorySeries[]>;
   /** Change an endpoint's level and/or mute on the client machine. */
   SetClientAudioLevel(UUID: string, Request: AudioLevelRequest): Promise<ResultTuple<boolean>>;
+  /** Start, stop or restart a service on the client machine. Resolves once it is done. */
+  ControlClientService(UUID: string, Request: ServiceControlRequest): Promise<ResultTuple<boolean>>;
+  /**
+   * Start, stop, force stop or restart an application on the client machine.
+   * Resolves Ok with how it ended, also when it did not work; an error is a
+   * request that was never sent.
+   */
+  ControlClientApplication(
+    UUID: string,
+    Request: ApplicationControlRequest
+  ): Promise<ResultTuple<ApplicationControlResult>>;
   /** Manually record an extra MAC address against a client. Resolves Ok(true)
    *  when a new address was stored, Ok(false) when it was already on file. */
   AddClientMacAddress(UUID: string, MacAddress: string): Promise<ResultTuple<boolean>>;

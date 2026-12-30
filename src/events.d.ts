@@ -3,12 +3,18 @@
 // server and the client SDK.
 
 import type {
+  ApplicationControlRequest,
+  ApplicationControlResult,
   HeartbeatPayload,
   SystemInfoPayload,
   USBDevice,
   ClientDisplay,
   NetworkInterface,
   RunningApplicationsSnapshot,
+  ServiceControlRequest,
+  ServiceControlResult,
+  ServiceDelta,
+  ServicesSnapshot,
   NetworkInterfaceDelta,
   DisplayDelta,
   ApplicationDelta,
@@ -106,6 +112,13 @@ export interface ClientToServerEvents {
    * a keepalive.
    */
   StorageVolumes: (snapshot: StorageSnapshot) => void;
+  /**
+   * Every background service. Only sent to a server that advertises `Services`:
+   * on connect, then on a slow resync.
+   */
+  Services: (snapshot: ServicesSnapshot) => void;
+  /** What changed among the services since the last report, or a keepalive. */
+  ServiceDelta: (delta: ServiceDelta) => void;
   /**
    * Ask what the server understands. A server that predates this event never
    * invokes the callback, which is how the client detects an older server and
@@ -250,6 +263,30 @@ export interface ServerToClientEvents {
    * server times the request out and says so.
    */
   SetAudioLevel: (request: AudioLevelRequest, callback: (result: AudioLevelResult) => void) => void;
+  /**
+   * Start, stop or restart a service. Only sent to a client that reported
+   * `Services` on this connection, for a service in that list. What needs
+   * administrator rights is only asked over an encrypted connection, of a client
+   * that says it has them (`ElevationAvailability`); the client checks both
+   * again. It acknowledges once the service is there, or with why it is not;
+   * the new state arrives as a `ServiceDelta`.
+   */
+  ControlService: (
+    request: ServiceControlRequest,
+    callback: (result: ServiceControlResult) => void
+  ) => void;
+  /**
+   * Start, stop, force stop or restart an application. Only sent to a client whose
+   * `RunningApplicationsCapabilities.Control` is true. The client uses its
+   * administrator rights only where the application needs them, and only for a
+   * request over an encrypted connection. It acknowledges once the application is
+   * running or gone, or with why it is not: an application gets 10 seconds to
+   * close.
+   */
+  ControlApplication: (
+    request: ApplicationControlRequest,
+    callback: (result: ApplicationControlResult) => void
+  ) => void;
   /**
    * Start a shell. Only sent to a client that reported `TerminalAvailability`
    * with `Available: true`. The client acknowledges with the shell it started,

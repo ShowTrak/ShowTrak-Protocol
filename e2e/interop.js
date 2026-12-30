@@ -19,6 +19,8 @@ const { checkEncryption } = require('./lib/encryption');
 const { checkTerminal } = require('./lib/terminal');
 const { checkElevation } = require('./lib/elevation');
 const { checkRemoteDesktop } = require('./lib/remote-desktop');
+const { checkServices } = require('./lib/services');
+const { checkApplications } = require('./lib/applications');
 
 const opts = U.parseArgs(process.argv.slice(2), {
   server: null,
@@ -276,6 +278,12 @@ async function main() {
       result,
       runScript: executionsOnSdk ? async () => (await runAndSettle('Console_Check')).exec : null,
     });
+
+    // --- Service monitoring ----------------------------------------------------------
+    await checkServices({ stack, checks, devtools, result, clientDir: opts.client });
+
+    // --- Starting and stopping applications ------------------------------------------
+    await checkApplications({ stack, checks, devtools, clientDir: opts.client, work });
 
     // --- Live Terminal (Server 3.38+, Client 3.32+) ---------------------------------
     await checkTerminal({ stack, checks, devtools, result, mode: opts.elevation });
