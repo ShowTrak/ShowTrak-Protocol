@@ -169,36 +169,26 @@ async function checkOwnWindow(run) {
   const { own, session } = await checkDetach(run, controls);
   try {
     await checkIsland(run, own, controls);
-  } finally {
-    own.close();
-  }
-  const left = await viewer.until((now) => now.overlay === 'In its own window', 5000);
-  checks.add('its dialog says where it went', !!left && left.canConnect, await viewer.state());
-  await run.keep('own-window-tab');
+    const left = await viewer.until((now) => now.overlay === 'In its own window', 5000);
+    checks.add('its dialog says where it went', !!left && left.canConnect, await viewer.state());
+    await run.keep('own-window-tab');
 
-  await viewer.click('reconnect');
-  const back = await viewer.until((now) => now.live && now.inControl === controls, 20000);
-  const closed = await U.poll(async () => !(await hasOwnWindow(run)), 5000);
-  checks.add(
-    'brought back it goes on in the dialog, and the window closes',
-    !!back && !!closed && (await viewer.seen()).events.at(-1)?.SessionID === session,
-    { state: await viewer.state(), closed }
-  );
-
-  const again = await popOut(run);
-  try {
-    await again.until((now) => now.live, 20000);
+    // Asked for there: the window that is there, and no other session.
+    await viewer.click('reconnect');
+    await U.sleep(1500);
     await run.closeTab();
     await U.sleep(1500);
     screen.swap();
-    const goesOn = await again.untilShows(screen.monitors[0], 10000);
-    checks.add('the dialog can be closed: the window goes on', goesOn !== null, {
-      seen: await again.corners(),
-      state: await again.state(),
-    });
-    await again.evaluate('setTimeout(() => window.close(), 50)').catch(() => {});
+    const goesOn = await own.untilShows(screen.monitors[0], 10000);
+    const { events, exits } = await own.seen();
+    checks.add(
+      'the dialog can be closed: the same session goes on in the window',
+      goesOn !== null && exits.length === 0 && events.at(-1)?.SessionID === session,
+      { seen: await own.corners(), state: await own.state(), exits }
+    );
+    await own.evaluate('setTimeout(() => window.close(), 50)').catch(() => {});
   } finally {
-    again.close();
+    own.close();
   }
   const ended = await run.untilView((view) => !view.Active && !view.Popout);
   checks.add('closing the window ends the session', !!ended, await run.view());

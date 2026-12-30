@@ -185,9 +185,47 @@ class RemoteDesktopChecks {
     checks.add('while the picture stands still nothing in the viewer is written again', rests, {
       writes,
     });
+    await this.checkAttention(monitor);
     const during = await this.untilView((now) => now.Active);
     checks.add('the client is shown as having a session open', !!during, await this.view());
     return true;
+  }
+
+  /** A window that is not watched closely gets few pictures, and catches up at once. */
+  async checkAttention(monitor) {
+    const { checks, viewer, screen } = this;
+    const attend = (how) =>
+      viewer.evaluate(
+        `window.API.SetRemoteDesktopAttention(window.__stRd.session, '${how}'); window.__stRd.frames = 0;`
+      );
+    const count = async (how, ms) => {
+      await attend(how);
+      const until = Date.now() + ms;
+      while (Date.now() < until) {
+        screen.swap();
+        await U.sleep(50);
+      }
+      return Math.round(((await viewer.seen()).frames / ms) * 10_000) / 10;
+    };
+    const rate = {
+      active: await count('active', 2000),
+      background: await count('background', 3000),
+      hidden: await count('hidden', 8000),
+    };
+    this.result.framesPerSecond = rate;
+    checks.add(
+      'a window that is not selected gets fewer pictures, and a hidden one hardly any',
+      rate.active > 6 && rate.background > 1 && rate.background <= 6 && rate.hidden <= 0.8,
+      rate
+    );
+    const from = Date.now();
+    await attend('active');
+    const again = await viewer.untilShows(monitor);
+    checks.add(
+      'when it is looked at again the picture is right within a second',
+      again !== null && Date.now() - from < 1000,
+      { took: Date.now() - from }
+    );
   }
 
   // --- Mouse and keyboard ----------------------------------------------------------
