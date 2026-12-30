@@ -99,7 +99,7 @@ function clientProcesses(stack) {
     kinds: all.map(kind).sort(),
     remoteDesktop: all
       .filter(({ command }) => /--remote-desktop-host|showtrak-desktop/.test(command))
-      .map(({ command }) => command.slice(0, 160)),
+      .map(({ command }) => command.slice(0, 400)),
     megabytes: Math.round(kb / 1024),
   };
 }

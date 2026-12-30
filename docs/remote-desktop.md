@@ -108,6 +108,13 @@ standard output. It ends when its input does.
 - `showtrak-desktop input` (macOS, Linux): replays input. The first line is
   `{"t":"init","bounds":{"x","y","width","height"}}`, the monitor in the system's
   own input coordinates. Then `{"t":"input","events":[...]}` and `{"t":"release"}`.
+- `showtrak-desktop watch` (Linux on X11): says when a monitor changes, so that a
+  capture can rest while it does not. Each `{"t":"watch","bounds"}` (`bounds` as for
+  `input`) is answered with `{"t":"watching"}` and then, once, with `{"t":"changed"}`: the
+  next time anything is drawn on that monitor, or the mouse moves on it or changes its
+  shape. After that nothing is reported until it is asked again. The Client starts it
+  when the screen first comes to rest, and it goes with the session. Without it, or once
+  it has stopped, the capture never rests. Nothing of this reaches the server.
 - `showtrak-desktop session` (Windows): the whole picture source. The first line is
   `{"t":"start","url","token","certificate","bounds","preset","allowControl"}`
   (`certificate` is PEM, `bounds` physical pixels on the virtual desktop). Then `{"t":"allow-control","on"}` and `{"t":"stop","reason"}` (`reason` is optional). The Client's own capture host on macOS and Linux takes the same messages, with the Electron display id as `display` in `start`.

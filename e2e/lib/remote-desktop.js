@@ -342,7 +342,7 @@ class RemoteDesktopChecks {
     );
     checks.add('after letting go nothing reaches the client any more', seen.length === 0, seen);
     const [program] = V.clientProcesses(this.stack).remoteDesktop.filter((command) =>
-      /showtrak-desktop/.test(command)
+      /showtrak-desktop input/.test(command)
     );
     checks.add('the program that replays input runs only while in control', !program, program);
   }

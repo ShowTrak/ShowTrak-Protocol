@@ -103,7 +103,7 @@ class LinkRun {
   async again() {
     await U.sleep(5000);
     this.screen.busy(false);
-    await this.viewer.click('toggle');
+    await this.viewer.click('disconnect');
     await this.viewer.until((now) => !!now.overlay, 5000);
     await U.sleep(1000);
     const since = Date.now();
