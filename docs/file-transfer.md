@@ -18,6 +18,10 @@ A transfer is for a purpose. To move files for another feature:
    `Modules/FileTransferManager/purposes`. Then `Prepare` and `Start` to send, `Fetch`
    to get files from a client, `Watch` to show them, `Cancel`.
 
+Above all of them is File Management in the client's config window. Switched off, the
+client takes part in nothing, whatever a purpose allows, and says `Disabled` to the
+server.
+
 What the receiving machine does with the files is up to whoever starts the transfer:
 `reveal` them in the file browser, `open` a single file with its own program, or
 `nothing`.

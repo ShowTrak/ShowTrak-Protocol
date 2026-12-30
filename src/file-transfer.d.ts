@@ -37,6 +37,8 @@ export type FileTransferWhenDone = 'reveal' | 'open' | 'nothing';
 
 /** Sent by the client: what it takes part in, on this connection. */
 export interface FileTransferAvailability {
+  /** File Management is switched off on the client: nothing is offered. */
+  Disabled?: true;
   Offers: { Purpose: FileTransferPurpose; Directions: FileTransferDirection[] }[];
 }
 

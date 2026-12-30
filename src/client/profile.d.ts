@@ -160,6 +160,15 @@ export interface TerminalPreferenceState {
 }
 
 /**
+ * FileManagement.json: whether ShowTrak Server may move files to and from this machine
+ * (Client 3.32.1+), chosen in the config window. Allowed unless the file says otherwise;
+ * a factory reset deletes the file.
+ */
+export interface FileManagementPreferenceState {
+  Allowed: boolean;
+}
+
+/**
  * RemoteDesktop.json: what ShowTrak Server may do with this machine's screen
  * (Client 3.32.1+), chosen in the config window. `control` unless the file says
  * otherwise; a factory reset deletes the file.

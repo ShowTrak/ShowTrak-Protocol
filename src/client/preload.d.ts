@@ -165,6 +165,8 @@ export interface LoadedSnapshot {
   UpdateChannel: UpdateChannel;
   /** Whether the server may open a Live Terminal on this machine. */
   TerminalAllowed: boolean;
+  /** Whether the server may move files to and from this machine. */
+  FileManagementAllowed: boolean;
   RemoteDesktop: RemoteDesktopStatus;
   Elevation: ElevationStatus;
 }
@@ -195,6 +197,11 @@ export interface InvokeMap {
    * session that is open. Answers the value now in force.
    */
   'Terminal:SetAllowed': { Args: [Allowed: boolean]; Result: IpcResult<boolean> };
+  /**
+   * Allow or refuse files moved by the server. Refusing ends the transfers under way.
+   * Answers the value now in force.
+   */
+  'FileManagement:SetAllowed': { Args: [Allowed: boolean]; Result: IpcResult<boolean> };
   /**
    * What the server may do with this machine's screen. Applies at once: `view`
    * lets go of control, `off` ends the session. Refused while a permission it
@@ -286,6 +293,8 @@ export interface ClientPreloadAPI {
   InstallAppUpdate(): Promise<IpcResult<true>>;
   /** Allow or refuse Live Terminal sessions from the server. */
   SetTerminalAllowed(Allowed: boolean): Promise<IpcResult<boolean>>;
+  /** Allow or refuse files moved by the server. */
+  SetFileManagementAllowed(Allowed: boolean): Promise<IpcResult<boolean>>;
   /** What the server may do with this machine's screen. */
   SetRemoteDesktopMode(Mode: RemoteDesktopMode): Promise<IpcResult<RemoteDesktopStatus>>;
   /** Ask for a permission and open its page of System Settings (macOS). */
@@ -332,6 +341,7 @@ export interface ClientPreloadChannels {
   SetUpdateChannel: 'AppUpdate:SetChannel';
   InstallAppUpdate: 'AppUpdate:Install';
   SetTerminalAllowed: 'Terminal:SetAllowed';
+  SetFileManagementAllowed: 'FileManagement:SetAllowed';
   SetRemoteDesktopMode: 'RemoteDesktop:SetMode';
   OpenRemoteDesktopPermission: 'RemoteDesktop:OpenPermission';
   CheckRemoteDesktop: 'RemoteDesktop:Check';
