@@ -4,7 +4,7 @@ import { randomBytes } from 'crypto';
 import os from 'os';
 import path from 'path';
 import type { FileConflicts, FileTransferProblem } from '@showtrak/protocol';
-import { ExplainFileError } from './errors';
+import { ExplainFileError, FileProblem } from './errors';
 import { LocalFiles } from './files';
 import { PutInPlace } from './put';
 import type { FileDestination } from './receiver';
@@ -142,7 +142,13 @@ export function FolderPlace(
         return At;
       });
       Made = { Part, Mark };
-      await LocalFiles.mkdir(Part);
+      try {
+        await LocalFiles.mkdir(Part);
+      } catch (Err) {
+        if ((Err as NodeJS.ErrnoException).code !== 'ENOENT') throw Err;
+        // Not one of the files, which is what it would sound like.
+        throw new FileProblem(`The folder to save in does not exist: ${Folder}`);
+      }
       return Part;
     },
     async Keep() {

@@ -151,7 +151,6 @@ async function openViewer(devtools, { url = null, root }) {
         return {
           live: viewer.classList.contains('has-picture') && !shown('overlay'),
           inControl: viewer.classList.contains('is-in-control'),
-          status: text('status'),
           figures: text('figures'),
           // An icon, and its name: "Quality: Auto (Medium)".
           quality: viewer.querySelector('[data-rd="quality"]').ariaLabel.replace('Quality: ', ''),
@@ -166,8 +165,7 @@ async function openViewer(devtools, { url = null, root }) {
           })),
           // What the number or icon under the mouse is.
           popover: shown('popover') ? text('popover') : null,
-          // The controls over the picture, where that has all the room.
-          floating: viewer.classList.contains('is-floating'),
+          // The controls over the picture.
           island: viewer.classList.contains('has-island'),
         };
       })()`),

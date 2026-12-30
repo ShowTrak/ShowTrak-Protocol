@@ -55,6 +55,14 @@ test('nothing is seen under its own name before all of it is there', async (t) =
   assert.equal(await ClearAbandonedTransfers(App), 0);
 });
 
+test('a folder that is not there is what is said to be missing', async (t) => {
+  const { Folder, App } = setup(t);
+  const Place = FolderPlace(App, path.join(Folder, 'gone'), 'keep-both');
+  await assert.rejects(Place.Open(), /folder to save in does not exist/);
+  await Place.Discard();
+  assert.equal(await ClearAbandonedTransfers(App), 0);
+});
+
 test('keep both: what comes gets a number', async (t) => {
   const { Folder, App } = setup(t);
   fill(Folder, { 'show.wav': 'old', 'Media/a.txt': 'old' });

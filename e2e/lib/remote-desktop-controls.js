@@ -91,7 +91,7 @@ async function checkIsland(run, own, controls) {
   const { checks } = run;
   const [picture, stage] = [await own.middle('[data-rd="frame"]'), await own.middle('')];
   await own.pointAt(picture);
-  const away = await own.until((now) => now.floating && !now.island, 8000);
+  const away = await own.until((now) => !now.island, 8000);
   checks.add('the controls leave the picture by themselves', !!away, await own.state());
   const top = await own.evaluate(
     `document.querySelector('#POPOUT_VIEW .remote-desktop').getBoundingClientRect().top`

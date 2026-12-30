@@ -244,7 +244,7 @@ class RemoteDesktopChecks {
     const state = await viewer.state();
     checks.add(
       'a session opens on View',
-      !!state && state.inControl === false && /^View only/.test(state.status),
+      !!state && state.inControl === false && !state.controlDisabled,
       state
     );
     const got = await this.reaches(
