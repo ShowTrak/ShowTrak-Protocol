@@ -56,6 +56,12 @@ import type {
   RemoteDesktopStillRequest,
   RemoteDesktopStillResult,
 } from './remote-desktop';
+import type {
+  FileTransferAvailability,
+  FileTransferID,
+  FileTransferStartRequest,
+  FileTransferStartResult,
+} from './file-transfer';
 
 /** Events emitted by the client and handled by the server. */
 export interface ClientToServerEvents {
@@ -206,6 +212,12 @@ export interface ClientToServerEvents {
    * whatever its own stream connection managed to say.
    */
   RemoteDesktopExit: (sessionId: RemoteDesktopSessionID, info: RemoteDesktopExitInfo) => void;
+  /**
+   * Which file transfers this client takes part in. Only sent to a server that
+   * advertises `FileTransfer`: on connect, and again whenever the answer changes.
+   * A client that predates the feature never sends it.
+   */
+  FileTransferAvailability: (availability: FileTransferAvailability) => void;
 }
 
 /** Events emitted by the server and handled by the client. */
@@ -324,4 +336,15 @@ export interface ServerToClientEvents {
     request: RemoteDesktopStillRequest,
     callback: (result: RemoteDesktopStillResult) => void
   ) => void;
+  /**
+   * Take part in a file transfer, or go on with one whose connection was lost. Only
+   * sent to a client that offered its purpose and direction. The client answers, and
+   * then connects by itself with the token (docs/file-transfer.md).
+   */
+  FileTransferStart: (
+    request: FileTransferStartRequest,
+    callback: (result: FileTransferStartResult) => void
+  ) => void;
+  /** Stop a transfer, and remove what arrived of it. */
+  FileTransferCancel: (transferId: FileTransferID) => void;
 }

@@ -687,6 +687,11 @@ export interface ServerCapabilities {
    */
   RemoteDesktop?: boolean;
   /**
+   * Whether the server understands the file transfer events (Server 3.38.1+). A
+   * client reports `FileTransferAvailability` only to a server that says so.
+   */
+  FileTransfer?: boolean;
+  /**
    * Whether the server accepts `Services` and `ServiceDelta`. A client looks at
    * its services only for a server that says so.
    */
