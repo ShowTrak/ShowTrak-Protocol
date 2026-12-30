@@ -21,6 +21,7 @@ async function startSecondClient(stack, page) {
     Identity: { Version: 1, Source: 'random', Witness: null, ResolvedAt },
   });
   write('ManualServer.json', { Host: '127.0.0.1', Port: stack.port });
+  write('FileManagement.json', { Allowed: true });
   const launch = A.launchApp({
     appDir: stack.client.dir,
     sandbox: box,

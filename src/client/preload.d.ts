@@ -171,6 +171,9 @@ export interface LoadedSnapshot {
   Elevation: ElevationStatus;
 }
 
+/** A folder an app on macOS may only look into once somebody said so. */
+export type ProtectedFolder = 'Desktop' | 'Documents' | 'Downloads';
+
 // ---- Channels ---------------------------------------------------------------
 
 /**
@@ -202,6 +205,13 @@ export interface InvokeMap {
    * Answers the value now in force.
    */
   'FileManagement:SetAllowed': { Args: [Allowed: boolean]; Result: IpcResult<boolean> };
+  /**
+   * The folders macOS keeps from this app. Answers once nobody has a question of macOS
+   * to answer any more. Empty on other systems, and while File Management is off.
+   */
+  'FileManagement:BlockedFolders': { Args: []; Result: IpcResult<ProtectedFolder[]> };
+  /** Open the page of System Settings where they are given. */
+  'FileManagement:OpenFolderPage': { Args: []; Result: IpcResult<true> };
   /**
    * What the server may do with this machine's screen. Applies at once: `view`
    * lets go of control, `off` ends the session. Refused while a permission it
@@ -295,6 +305,10 @@ export interface ClientPreloadAPI {
   SetTerminalAllowed(Allowed: boolean): Promise<IpcResult<boolean>>;
   /** Allow or refuse files moved by the server. */
   SetFileManagementAllowed(Allowed: boolean): Promise<IpcResult<boolean>>;
+  /** The folders macOS keeps from this app, once every question is answered. */
+  GetBlockedFolders(): Promise<IpcResult<ProtectedFolder[]>>;
+  /** Open the page of System Settings where they are given (macOS). */
+  OpenFolderPage(): Promise<IpcResult<true>>;
   /** What the server may do with this machine's screen. */
   SetRemoteDesktopMode(Mode: RemoteDesktopMode): Promise<IpcResult<RemoteDesktopStatus>>;
   /** Ask for a permission and open its page of System Settings (macOS). */
@@ -342,6 +356,8 @@ export interface ClientPreloadChannels {
   InstallAppUpdate: 'AppUpdate:Install';
   SetTerminalAllowed: 'Terminal:SetAllowed';
   SetFileManagementAllowed: 'FileManagement:SetAllowed';
+  GetBlockedFolders: 'FileManagement:BlockedFolders';
+  OpenFolderPage: 'FileManagement:OpenFolderPage';
   SetRemoteDesktopMode: 'RemoteDesktop:SetMode';
   OpenRemoteDesktopPermission: 'RemoteDesktop:OpenPermission';
   CheckRemoteDesktop: 'RemoteDesktop:Check';

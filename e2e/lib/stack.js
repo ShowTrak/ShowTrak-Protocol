@@ -249,11 +249,15 @@ async function startStack({
       });
     }
     fs.writeFileSync(profile, JSON.stringify(seeded));
-    // Off until somebody at the machine turns it on, on Windows and macOS. A Client
-    // that has no Remote Desktop leaves the file alone.
+    // Off until somebody at the machine turns them on. A Client that has no such
+    // thing leaves the files alone.
     fs.writeFileSync(
       path.join(path.dirname(profile), 'RemoteDesktop.json'),
       JSON.stringify({ Mode: 'control' })
+    );
+    fs.writeFileSync(
+      path.join(path.dirname(profile), 'FileManagement.json'),
+      JSON.stringify({ Allowed: true })
     );
     if (ownDisplay) stack.clientDisplay = await startDisplay(path.join(work, 'client-display'));
     const env = A.sandboxEnv(cBox, clientEnv || {});

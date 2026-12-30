@@ -161,8 +161,8 @@ export interface TerminalPreferenceState {
 
 /**
  * FileManagement.json: whether ShowTrak Server may move files to and from this machine
- * (Client 3.32.1+), chosen in the config window. Allowed unless the file says otherwise;
- * a factory reset deletes the file.
+ * (Client 3.32.1+), chosen in the config window. Not until the file says so; a
+ * factory reset deletes it.
  */
 export interface FileManagementPreferenceState {
   Allowed: boolean;

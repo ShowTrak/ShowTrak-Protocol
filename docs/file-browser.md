@@ -29,6 +29,11 @@ The stamp also makes looking again cheap: the server's window asks every few sec
 the stamp it has, and `Same` is the answer as long as nothing changed. It only asks while
 somebody looks at the tab.
 
+macOS keeps the Desktop, Documents and Downloads folders, other disks, shares and cloud
+drives from every app until somebody at the machine says yes. The client has it ask when
+File Management is switched on, and says in its config window which of the three folders
+were refused.
+
 ## Jobs
 
 Copying, moving and deleting on the client. `FileJobStart` is acknowledged when the job is
