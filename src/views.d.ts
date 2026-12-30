@@ -29,6 +29,7 @@ import type {
 } from './telemetry';
 import type { Vitals } from './vitals';
 import type { ClientTerminalView } from './terminal';
+import type { ClientFilesView } from './file-browser';
 import type { ClientRemoteDesktopView } from './remote-desktop';
 import type { ClientElevationView } from './elevation';
 import type { IntegratedAction } from './integrated';
@@ -734,6 +735,11 @@ export interface ClientView {
    * ShowTrak Clients.
    */
   RemoteDesktop?: ClientRemoteDesktopView | null;
+  /**
+   * Whether its files can be looked through, and why not when they cannot. Absent on
+   * servers before 3.38.1, and null for a client that says nothing of it.
+   */
+  Files?: ClientFilesView | null;
   /**
    * Whether a script can be run as administrator on this client, and why not
    * when it cannot. Absent on servers before 3.38.0 and for things that are

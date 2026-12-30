@@ -179,3 +179,13 @@ export interface FileJobView extends FileJobProgress {
 
 /** What a window asks of `StartFileJob`. */
 export type FileJobWish = Omit<FileJobRequest, 'JobID'>;
+
+/** Why the files of a client cannot be looked through. */
+export type FilesBlockReason = 'client-disabled' | 'unencrypted' | 'unsupported';
+
+/** What a client's connection said about its files, for the windows of the server. */
+export interface ClientFilesView {
+  Available: boolean;
+  /** Set when they are not. */
+  Reason: FilesBlockReason | null;
+}

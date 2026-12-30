@@ -872,6 +872,8 @@ export interface ShowTrakAPI {
   /** Copy, move or delete there. */
   StartFileJob(UUID: string, Wish: FileJobWish): Promise<ResultTuple<FileJobView>>;
   CancelFileJob(JobID: FileJobID): Promise<unknown>;
+  /** The jobs on a client that are going on, or ended a moment ago. */
+  GetFileJobs(UUID: string): Promise<FileJobView[]>;
   OnFileJobChanged(callback: (job: FileJobView) => void): Unsubscribe;
   /** Paste into what has the focus, as the shortcut would. */
   PasteHere(): Promise<unknown>;
