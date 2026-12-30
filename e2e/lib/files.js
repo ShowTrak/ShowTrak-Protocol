@@ -235,12 +235,22 @@ async function checkFilesTab({ stack, checks, devtools, clientDir }) {
       checks.skip('files', `server ${stack.server.version} has no Files tab`);
       return;
     }
-    await page.evaluate(`(async () => {
-      const row = document.querySelector('.SHOWTRAK_PC[data-uuid=${JSON.stringify(stack.uuid)}]');
-      row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
-      await new Promise((done) => setTimeout(done, 900));
-      document.querySelector('#CLIENT_INFO_NAV [data-client-info-tab-target="files"]').click();
-    })()`);
+    // The window may still be closing after the checks before these.
+    await U.poll(
+      () =>
+        page.evaluate(`(async () => {
+          const at = '#CLIENT_INFO_NAV [data-client-info-tab-target="files"]';
+          if (!document.querySelector('#SHOWTRAK_CLIENT_INFO.show')) {
+            document.querySelector('.SHOWTRAK_PC[data-uuid=${JSON.stringify(stack.uuid)}]')
+              .dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+            await new Promise((done) => setTimeout(done, 900));
+          }
+          document.querySelector(at)?.click();
+          return !!document.querySelector('#SHOWTRAK_CLIENT_INFO.show .files');
+        })()`),
+      10000,
+      500
+    );
     const tab = new FilesTab(page);
     if (!fs.existsSync(path.join(clientDir, 'dist', 'Modules', 'Files'))) {
       const said = await tab.until((now) => now.blocked);

@@ -63,6 +63,10 @@ export async function PutInPlace(
     throw new FileProblem(`There is a ${IsFolder ? 'file' : 'folder'} of that name`);
   }
   if (!IsFolder) {
+    // Windows never replaces what is read-only, and replacing it is what was asked for.
+    if (process.platform === 'win32' && !(There.mode & 0o200)) {
+      await LocalFiles.chmod(Target, 0o666);
+    }
     await Rename(From, Target);
     return Target;
   }
