@@ -26,6 +26,7 @@ const V = require('./remote-desktop-viewer');
 const { checkWall } = require('./remote-desktop-wall');
 const { checkBar, checkMenu, checkMonitors, checkOwnWindow } = require('./remote-desktop-controls');
 const { checkFiles, checkSwitchedOff } = require('./file-transfer');
+const { checkTraffic } = require('./client-traffic');
 
 // From these on both apps have it. A pre-release of the same version may or may
 // not, so those are asked.
@@ -504,6 +505,7 @@ class RemoteDesktopChecks {
     screen.busy(false);
     await viewer.click('reconnect');
     await viewer.until((now) => now.live, 20000);
+    await checkTraffic(this, 24);
     await checkSwitchedOff(this);
     const inControl = await this.takeControl();
     await this.preference('view');

@@ -131,7 +131,9 @@ standard output. It ends when its input does.
 Exit codes: 0 done, 1 failed, 2 wrong arguments, 5 no administrator rights.
 
 Both kinds of session answer with `{"t":"connected"}` and at the end
-`{"t":"exit","reason","error"}`. Anything on standard error is for the log.
+`{"t":"exit","reason","error"}`. In between, once a second while it grows,
+`{"t":"traffic","received","sent"}` says how many bytes the connection has carried so
+far: it is not one of the client's own, and the client shows its traffic. Anything on standard error is for the log.
 
 The desktop service runs as the system account, so it does not trust its caller. It
 connects only to a server that holds the certificate recorded when the service was

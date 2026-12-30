@@ -104,13 +104,28 @@ function clientProcesses(stack) {
   };
 }
 
-/** Bytes the Client has sent to the Server so far (Linux). */
-function clientSent(stack) {
+/** Whether a process is the Client itself, or was started by it (Linux). */
+function isOfClient(stack, pid) {
+  if (pid === stack.clientLaunch.pid) return true;
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]) === stack.clientLaunch.pid;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Bytes the Client has sent to the Server so far (Linux), on the connections that are
+ * open. `all`: also those of the programs it started.
+ */
+function clientSent(stack, { all = false } = {}) {
   const { stdout } = spawnSync('ss', ['-tinpH', `dport = :${stack.port}`], { encoding: 'utf8' });
   let bytes = 0;
   const lines = String(stdout || '').split('\n');
   for (let i = 0; i + 1 < lines.length; i++) {
-    if (!lines[i].includes(`pid=${stack.clientLaunch.pid},`)) continue;
+    const pid = Number(/pid=(\d+),/.exec(lines[i])?.[1]);
+    if (all ? !isOfClient(stack, pid) : pid !== stack.clientLaunch.pid) continue;
     bytes += Number((/bytes_sent:(\d+)/.exec(lines[i + 1]) || [])[1] || 0);
   }
   return bytes;
