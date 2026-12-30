@@ -25,6 +25,7 @@ const { rendererEval } = require('./cdp');
 const V = require('./remote-desktop-viewer');
 const { checkWall } = require('./remote-desktop-wall');
 const { checkMonitors, checkOwnWindow } = require('./remote-desktop-controls');
+const { checkFiles } = require('./file-transfer');
 
 // From these on both apps have it. A pre-release of the same version may or may
 // not, so those are asked.
@@ -698,6 +699,7 @@ class RemoteDesktopChecks {
     else checks.skip('remote desktop: control', "the Client's program for it is not built here");
     await this.checkQualities();
     await checkMonitors(this);
+    if (offered.Control) await checkFiles(this);
     await this.closeTab();
     const released = await this.untilView((now) => !now.Active);
     checks.add('closing the viewer ends its session', !!released, await this.view());

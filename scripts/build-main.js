@@ -20,7 +20,7 @@
 // /electron) is bundled in with it, from shared/dist.
 //
 // Kept external (loaded from node_modules at runtime):
-//   electron                   provided by the runtime
+//   electron, original-fs      provided by the runtime
 //   bufferutil, utf-8-validate optional native speed-ups ws tries to load
 //   sqlite3                    native addon (unpacked from the asar by
 //                              plugin-auto-unpack-natives)
@@ -45,7 +45,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 // Externals that are not the app's dependencies: the runtime's, or optional.
-const RUNTIME_EXTERNALS = ['electron', 'electron/*', 'bufferutil', 'utf-8-validate'];
+const RUNTIME_EXTERNALS = ['electron', 'original-fs', 'electron/*', 'bufferutil', 'utf-8-validate'];
 
 // Socket.IO serves its browser client (/socket.io/socket.io.js, which the
 // Server's older integrations and the Timers' Web Dashboard load) from

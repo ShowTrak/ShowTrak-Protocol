@@ -49,7 +49,13 @@ test('each app keeps the runtime’s modules and its own lazy dependencies exter
     requiredExternals: ['sqlite3', 'electron-updater', 'mqtt'],
   }).mainBundleOptions();
   const Timers = createMainBundle({ root: '/timers' }).mainBundleOptions();
-  assert.deepEqual(RUNTIME_EXTERNALS, ['electron', 'electron/*', 'bufferutil', 'utf-8-validate']);
+  assert.deepEqual(RUNTIME_EXTERNALS, [
+    'electron',
+    'original-fs',
+    'electron/*',
+    'bufferutil',
+    'utf-8-validate',
+  ]);
   assert.deepEqual(Server.external.sort(), [
     'bufferutil',
     'electron',

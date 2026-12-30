@@ -73,6 +73,8 @@ function createSlowLink() {
       qdisc('replace', 'netem', 'limit', String(packets), ...line);
     },
     clear: () => qdisc('del'),
+    /** Pull the cable out, or put it back. */
+    cut: (is) => sudo('ip', 'link', 'set', ends[0], is ? 'down' : 'up'),
     stop,
   };
 }
