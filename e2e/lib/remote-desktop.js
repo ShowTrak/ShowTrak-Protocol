@@ -8,7 +8,8 @@
 //                              in every quality and for every monitor; it looks and
 //                              touches nothing until control is taken; the client's
 //                              own preference, the setting and the encryption each
-//                              end it; the wall shows pictures while it is looked
+//                              end it; a session moves to a window of its own and
+//                              back; the wall shows pictures while it is looked
 //                              at; and nothing of it runs when it is not in use
 //   new Server + older Client  the server refuses to open one, and says why
 //   older Server               nothing to check but that the client starts nothing
@@ -23,6 +24,7 @@ const A = require('./apps');
 const { rendererEval } = require('./cdp');
 const V = require('./remote-desktop-viewer');
 const { checkWall } = require('./remote-desktop-wall');
+const { checkMonitors, checkOwnWindow } = require('./remote-desktop-controls');
 
 // From these on both apps have it. A pre-release of the same version may or may
 // not, so those are asked.
@@ -163,7 +165,7 @@ class RemoteDesktopChecks {
     // the harness's own round trips included.
     this.result.changeToPictureMs = changed;
     // It starts light, not knowing the link, and this one carries anything.
-    const better = await viewer.until((now) => /^Auto \((Balanced|Sharp)\)$/.test(now.quality));
+    const better = await viewer.until((now) => /^Auto \((Medium|High)\)$/.test(now.quality));
     checks.add('quality auto finds out at once that the link is good', !!better, {
       state: await viewer.state(),
     });
@@ -380,53 +382,9 @@ class RemoteDesktopChecks {
     }
     await viewer.quality('auto');
     const auto = await viewer.until((now) =>
-      /^Auto \((Minimal|Low|Balanced|Sharp)\)$/.test(now.quality)
+      /^Auto \((Very Low|Low|Medium|High)\)$/.test(now.quality)
     );
     checks.add('quality auto says which one is in force', !!auto, await viewer.state());
-  }
-
-  async checkMonitors() {
-    const { checks, viewer, screen } = this;
-    const listed = (await viewer.state()).screens;
-    const reported = await this.evaluate(
-      `window.API.GetClient(${this.uuid}).then((c) => (c.DisplayList || []).map((d) => ({
-        number: d.ScreenNumber, id: String(d.SessionID),
-      })))`
-    );
-    checks.add(
-      "the monitor list has the client's own numbers and sizes",
-      listed.length === screen.monitors.length &&
-        screen.monitors.every(
-          (monitor, i) =>
-            listed[i].number === monitor.number &&
-            listed[i].label.includes(`(${monitor.width}x${monitor.height})`) &&
-            reported.some((entry) => entry.number === monitor.number && entry.id === monitor.id)
-        ),
-      { listed, reported, client: screen.monitors }
-    );
-    const [first, second] = screen.monitors;
-    if (!second) {
-      checks.skip('another monitor', 'the client has one here');
-      return;
-    }
-    await viewer.pickScreen(second.number);
-    const shown = await viewer.untilShows(second, 20000);
-    checks.add('picking another monitor shows that one', shown !== null, {
-      seen: await viewer.corners(),
-      expected: second.colours,
-      state: await viewer.state(),
-    });
-    const state = await viewer.until((now) => now.live);
-    checks.add('it opens on View again', !!state && !state.inControl, state);
-    if (!this.hasProgram()) U.log('no control on this client, so none of another monitor');
-    else if (await this.takeControl()) {
-      const landed = await this.clickLands(second, 0.3, 0.7);
-      checks.add('a click lands on the monitor that is shown', landed.ok, landed);
-      await viewer.click('view');
-    } else checks.add('control can be taken on the second monitor', false, await viewer.state());
-    await viewer.pickScreen(first.number);
-    const back = await viewer.untilShows(first, 20000);
-    checks.add('and back to the first', back !== null, await viewer.state());
   }
 
   // --- What ends it ------------------------------------------------------------------------
@@ -683,12 +641,13 @@ class RemoteDesktopChecks {
     if (offered.Control || this.hasProgram()) await this.checkControl();
     else checks.skip('remote desktop: control', "the Client's program for it is not built here");
     await this.checkQualities();
-    await this.checkMonitors();
+    await checkMonitors(this);
     await this.closeTab();
     const released = await this.untilView((now) => !now.Active);
     checks.add('closing the viewer ends its session', !!released, await this.view());
     await this.noneRunning('and leaves nothing of it on the client');
 
+    await checkOwnWindow(this);
     await checkWall(this);
     await this.noneRunning('after the last session nothing of it runs on the client');
     if (process.platform === 'linux') {

@@ -117,7 +117,8 @@ function clientSent(stack) {
 }
 
 /**
- * The viewer in one of the Server's pages: the main window's tab, or the wall.
+ * The viewer in one of the Server's pages: the main window's tab, the wall, or a
+ * client's own window.
  * `root` is what the viewer is in.
  */
 async function openViewer(devtools, { url = null, root }) {
@@ -152,15 +153,22 @@ async function openViewer(devtools, { url = null, root }) {
           inControl: viewer.classList.contains('is-in-control'),
           status: text('status'),
           figures: text('figures'),
-          quality: text('quality'),
+          // An icon, named by its tooltip: "Quality: Auto (Medium)".
+          quality: viewer.querySelector('[data-rd="quality"]').title.replace('Quality: ', ''),
           // The one line there is without a picture.
           overlay: shown('overlay') ? text('overlay-text') : null,
           canConnect: shown('overlay') && shown('reconnect') &&
             !viewer.querySelector('[data-rd="reconnect"]').disabled,
           controlDisabled: viewer.querySelector('[data-rd="control"]').disabled,
-          screens: [...viewer.querySelectorAll('[data-rd="screen"] option')].map((o) => ({
-            number: Number(o.value), label: o.textContent, chosen: o.selected,
+          screens: [...viewer.querySelectorAll('[data-rd="screens"] [data-screen]')].map((o) => ({
+            number: Number(o.dataset.screen), label: o.getAttribute('aria-label'),
+            text: o.textContent, chosen: o.getAttribute('aria-checked') === 'true',
           })),
+          // The number under the mouse, told more about.
+          popover: shown('popover') ? text('popover') : null,
+          // The controls over the picture, where that has all the room.
+          floating: viewer.classList.contains('is-floating'),
+          island: viewer.classList.contains('has-island'),
         };
       })()`),
     seen: () => page.evaluate('window.__stRd'),
@@ -204,11 +212,24 @@ async function openViewer(devtools, { url = null, root }) {
         ${part('quality-menu')}.querySelector('[data-quality="${value}"]').click();
       })()`),
     pickScreen: (number) =>
+      page.evaluate(`${part('screens')}.querySelector('[data-screen="${number}"]').click()`),
+    /** The middle of something in the viewer, on the page. */
+    middle: (selector) =>
       page.evaluate(`(() => {
-        const select = ${part('screen')};
-        select.value = '${number}';
-        select.dispatchEvent(new Event('change', { bubbles: true }));
+        const { left, top, width, height } = document
+          .querySelector('${root} ${selector}')
+          .getBoundingClientRect();
+        return { x: left + width / 2, y: top + height / 2 };
       })()`),
+    /** The mouse, anywhere on the page. */
+    async pointAt({ x, y }, click = false) {
+      const send = (type, more = {}) =>
+        page.call('Input.dispatchMouseEvent', { type, x, y, ...more });
+      await send('mouseMoved');
+      if (!click) return;
+      await send('mousePressed', { button: 'left', buttons: 1, clickCount: 1 });
+      await send('mouseReleased', { button: 'left', buttons: 0, clickCount: 1 });
+    },
 
     /** The mouse on the picture, at fractions of it. */
     async mouse(type, x, y, { button = 'none', buttons = 0, ...more } = {}) {
