@@ -233,6 +233,35 @@ async function checkDelete(tab, checks, show) {
  * Open the client, close it, and open it again at the worst moment: the window itself is
  * gone, but what was behind it is still fading. Whether its Files tab then works.
  */
+/** With the client's window closed, what goes on is said in the corner of the main one. */
+async function checkCorner(tab, checks, show, stack) {
+  const { page } = tab;
+  const card = () =>
+    page.evaluate(`(() => {
+      const card = document.querySelector('#ACTIVITIES_FLOAT:not(.d-none) .activity-card');
+      const text = (name) => card.querySelector('[data-part="' + name + '"]').textContent;
+      return card && { name: text('name') + text('tail'), state: text('state') };
+    })()`);
+  const until = (test) => U.poll(async () => (test(await card()) ? true : null), 10000, 50);
+  const gone = path.join(show, 'gone.wav');
+  await page.evaluate(
+    `window.API.DownloadFiles(${JSON.stringify(stack.uuid)}, ${JSON.stringify([gone])}, false)`
+  );
+  await tab.until((now) => /not downloaded/.test(now.bar));
+  const over = await card();
+  await page.evaluate(
+    `bootstrap.Modal.getInstance(document.querySelector('#SHOWTRAK_CLIENT_INFO')).hide()`
+  );
+  const there = await until((now) => now?.name === 'gone.wav not downloaded');
+  checks.add(
+    'what goes on moves to the corner when the window of the client is closed',
+    !over && !!there,
+    { over, now: await card() }
+  );
+  await tab.press('.activity-card [data-part="stop"]');
+  checks.add('and is closed there', !!(await until((now) => !now)), await card());
+}
+
 async function openWhileClosing(page, uuid) {
   await page.evaluate(
     `(async () => {
@@ -317,6 +346,7 @@ async function checkFilesTab({ stack, checks, devtools, clientDir }) {
     await checkThere(tab, checks, show);
     await checkBetween(tab, checks, show, stack);
     await checkDelete(tab, checks, show);
+    await checkCorner(tab, checks, show, stack);
   } finally {
     await page
       .evaluate(
