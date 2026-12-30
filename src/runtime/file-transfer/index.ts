@@ -10,6 +10,7 @@ export { ScanSources, type FileManifest } from './scan';
 export { FileSender } from './sender';
 export { FileReceiver, type FileDestination, type ReceivedItem } from './receiver';
 export { ClearAbandonedTransfers, TemporaryPlace, type TemporaryFolder } from './place';
+export { MAX_PROBLEMS } from './scan';
 export { FreeSpace, SpaceNeeded, SpaceShortfall } from './disk';
 export {
   FILE_TRANSFER_STREAM_PATH,

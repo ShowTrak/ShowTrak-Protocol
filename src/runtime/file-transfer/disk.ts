@@ -39,10 +39,10 @@ export function SpaceNeeded(Totals: FileTransferTotals, Disk: DiskSpace): number
 const UNITS = ['KB', 'MB', 'GB', 'TB'];
 
 function Size(Bytes: number): string {
-  let Value = Bytes / 1000;
+  let Value = Bytes / 1024;
   let Unit = 0;
   while (Value >= 999.5 && Unit < UNITS.length - 1) {
-    Value /= 1000;
+    Value /= 1024;
     Unit += 1;
   }
   return `${Value < 9.95 ? Value.toFixed(1) : Math.round(Value)} ${UNITS[Unit]}`;

@@ -362,7 +362,7 @@ test('no room for it: nothing is written, and both ends know why', async (t) => 
   const { Sent, Got } = await transfer(t, Manifest, Place);
   assert.equal(Got.Code, 'space');
   assert.deepEqual(Sent, Got);
-  assert.match(Sent.Error, /^Not enough disk space: 9000 TB needed, .+ free$/);
+  assert.match(Sent.Error, /^Not enough disk space: 8185 TB needed, .+ free$/);
   assert.equal(Opened, false);
 });
 
@@ -372,7 +372,7 @@ test('some room is left for the machine', () => {
   assert.equal(SpaceShortfall(One, { Free: 2 * GB, Total: 500 * GB }), null);
   assert.equal(
     SpaceShortfall(One, { Free: 1.2 * GB, Total: 500 * GB }),
-    'Not enough disk space: 1.5 GB needed, 1.2 GB free'
+    'Not enough disk space: 1.4 GB needed, 1.1 GB free'
   );
   // Small files take up more than is in them.
   const Small = { Files: 1_000_000, Folders: 0, Bytes: 1000 };

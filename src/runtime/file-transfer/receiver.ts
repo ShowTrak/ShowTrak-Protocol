@@ -195,6 +195,7 @@ export class FileReceiver {
     const Before = this.#Totals;
     if (!Before) {
       this.#Totals = { Files, Folders, Bytes };
+      this.#Hooks.OnOffer?.(this.#Totals);
     } else if (Before.Files !== Files || Before.Folders !== Folders || Before.Bytes !== Bytes) {
       throw new TransferProtocolError('Another offer');
     }

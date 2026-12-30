@@ -9,6 +9,7 @@ import type {
   FileTransferFailure,
   FileTransferMessage,
   FileTransferResult,
+  FileTransferTotals,
 } from '@showtrak/protocol';
 
 const MESSAGE_FRAME = 1;
@@ -30,6 +31,8 @@ export type TransferOutcome =
 
 /** How a transfer tells the app what happens. */
 export interface TransferHooks {
+  /** The receiver knows how much is coming. */
+  OnOffer?(Totals: FileTransferTotals): void;
   /** What is on the receiver's disk by now. */
   OnProgress?(Bytes: number, Files: number): void;
   /** The connection was lost. The transfer waits for another (`Attach`), or `Stop`. */
