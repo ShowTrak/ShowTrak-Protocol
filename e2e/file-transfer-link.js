@@ -64,6 +64,8 @@ class FileRun {
       block.writeUInt32BE(left, 0);
       fs.writeSync(fd, block, 0, Math.min(16, left) * 1024 * 1024);
     }
+    // Out of the way of what is measured.
+    fs.fsyncSync(fd);
     fs.closeSync(fd);
     return file;
   }

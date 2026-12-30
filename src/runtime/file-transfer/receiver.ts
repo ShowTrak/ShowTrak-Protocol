@@ -16,6 +16,7 @@ import { ExplainFileError, FileProblem, IsDiskFull } from './errors';
 import { TransferLink, TransferProtocolError } from './link';
 import type { TransferHooks, TransferOutcome } from './link';
 import { LinkStaysInside, SentParts } from './names';
+import { DiskPace } from './pace';
 import { MAX_ENTRIES, MAX_PROBLEMS } from './scan';
 import { FileWriter, MakeUnused } from './writer';
 
@@ -55,6 +56,7 @@ export class FileReceiver {
   #Opening: Promise<string> | null = null;
   #Ended = false;
   #Finishing: Promise<FileTransferResult> | null = null;
+  readonly #Pace = new DiskPace();
 
   readonly #Entries: FileTransferEntry[] = [];
   /** Where each folder that was sent is here, by the path it was sent with. */
@@ -349,6 +351,7 @@ export class FileReceiver {
         this.#MayResume();
       },
       Failed: (Err) => this.#Problem(Entry.p, Err),
+      Pace: this.#Pace,
     });
   }
 

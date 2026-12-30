@@ -4,9 +4,12 @@ import path from 'path';
 import type { FileTransferEntry } from '@showtrak/protocol';
 import { LocalFiles } from './files';
 import { LocalName, NumberedName } from './names';
+import type { DiskPace } from './pace';
 
 const BUFFER_BYTES = 1024 * 1024;
 const MAX_TRIES = 1000;
+// A smaller file is left to the system: waiting for each would make thousands slow.
+const LEAST_FLUSHED = 256 * 1024;
 
 /** `Make` under this name, or the first free one like it. Answers the path it got. */
 export async function MakeUnused<T>(
@@ -30,6 +33,8 @@ export interface WriterHooks {
   Settled(Bytes: number): void;
   /** Said once, when something went wrong. The rest of the file is ignored. */
   Failed(Err: unknown): void;
+  /** Shared by the files of a transfer. */
+  readonly Pace: DiskPace;
 }
 
 export class FileWriter {
@@ -40,6 +45,9 @@ export class FileWriter {
   #Buffer: Buffer | null = null;
   #Buffered = 0;
   #Dead = false;
+  /** Written, and not known to be on the disk itself. */
+  #Unflushed = 0;
+  #Flushing: Promise<void> | null = null;
   /** Bytes taken so far, written or not. */
   Received = 0;
 
@@ -95,6 +103,7 @@ export class FileWriter {
           const At = End - Held.length + Done;
           Done += (await Made.write(Held, Done, Held.length - Done, At)).bytesWritten;
         }
+        await this.#KeepPace(Made, Held.length);
       })
       .catch((Err: unknown) => this.#Die(Err))
       .then(() => {
@@ -104,7 +113,34 @@ export class FileWriter {
     this.#Writes.add(Work);
   }
 
-  /** Everything received so far is on the disk after this, or given up on. */
+  /** Bring what is written to the disk now and then, and wait for it when it is far behind. */
+  async #KeepPace(Made: FileHandle, Written: number): Promise<void> {
+    const { Pace } = this.#Hooks;
+    this.#Unflushed += Written;
+    Pace.Wrote(Written);
+    if (this.#Unflushed >= Pace.Ahead / 2 || Pace.TooFar) this.#BringToDisk(Made);
+    if (Pace.TooFar) await this.#Flushing;
+  }
+
+  #BringToDisk(Made: FileHandle): void {
+    if (this.#Flushing || this.#Dead) return;
+    const Bytes = this.#Unflushed;
+    this.#Unflushed = 0;
+    this.#Flushing = this.#Hooks.Pace.Flush(Made, Bytes)
+      .catch((Err: unknown) => this.#Die(Err))
+      .then(() => void (this.#Flushing = null));
+  }
+
+  /** The last of it, before the file is closed. */
+  async #FlushRest(Made: FileHandle): Promise<void> {
+    await this.#Flushing;
+    if (this.#Unflushed >= LEAST_FLUSHED) this.#BringToDisk(Made);
+    await this.#Flushing;
+    this.#Hooks.Pace.Forget(this.#Unflushed);
+    this.#Unflushed = 0;
+  }
+
+  /** Everything received so far is written after this, or given up on. */
   async Flush(): Promise<void> {
     this.#Write(this.Received);
     await Promise.all(this.#Writes);
@@ -116,6 +152,7 @@ export class FileWriter {
     let Opened;
     try {
       Opened = await this.#Opened;
+      await this.#FlushRest(Opened.Made);
       if (!this.#Dead && this.#Entry.m) {
         const Modified = this.#Entry.m / 1000;
         // Not every disk can keep one. That is no reason to go without the file.

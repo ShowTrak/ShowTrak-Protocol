@@ -62,6 +62,7 @@ test('each app keeps the runtime’s modules and its own lazy dependencies exter
     'electron-updater',
     'electron/*',
     'mqtt',
+    'original-fs',
     'sqlite3',
     'utf-8-validate',
   ]);
@@ -70,6 +71,7 @@ test('each app keeps the runtime’s modules and its own lazy dependencies exter
     'electron',
     'electron-updater',
     'electron/*',
+    'original-fs',
     'sqlite3',
     'utf-8-validate',
   ]);

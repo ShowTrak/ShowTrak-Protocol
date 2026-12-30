@@ -23,6 +23,7 @@ const {
   NumberedName,
   LinkStaysInside,
 } = require('../../dist/runtime/file-transfer/names');
+const { DiskPace } = require('../../dist/runtime/file-transfer/pace');
 const { PlanSlabs, SLAB_BYTES } = require('../../dist/runtime/file-transfer/reader');
 
 const ON_WINDOWS = process.platform === 'win32';
@@ -604,4 +605,33 @@ test('the temporary folder is private, and one that was cut off is cleared', asy
   await Third.Open();
   await Third.Discard();
   assert.deepEqual(fs.readdirSync(path.dirname(Folder)), [path.basename(KeptFolder)]);
+});
+
+test('large files are flushed as they come in, and never far ahead of the disk', async () => {
+  const MB = 1024 * 1024;
+  const pace = new DiskPace();
+  assert.equal(pace.Ahead, 50 * MB, 'until it is known what the disk can do');
+  let running = 0;
+  let most = 0;
+  const slow = {
+    datasync: async () => {
+      most = Math.max(most, ++running);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      running -= 1;
+    },
+  };
+  pace.Wrote(60 * MB);
+  assert.equal(pace.TooFar, true);
+  await Promise.all([1, 2, 3, 4, 5, 6].map(() => pace.Flush(slow, 10 * MB)));
+  assert.equal(most, 2, 'two at a time');
+  assert.equal(pace.TooFar, false);
+  assert.ok(pace.Ahead >= 16 * MB && pace.Ahead < 52 * MB, `a slow disk: ${pace.Ahead}`);
+
+  const cannot = (code) => ({
+    datasync: () => Promise.reject(Object.assign(new Error(), { code })),
+  });
+  await pace.Flush(cannot('EINVAL'), 0);
+  await assert.rejects(pace.Flush(cannot('EIO'), 0));
+  await pace.Flush(slow, 0);
+  assert.equal(running, 0, 'a disk that failed holds nobody up');
 });
