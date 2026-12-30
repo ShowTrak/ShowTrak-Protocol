@@ -172,6 +172,19 @@ class RemoteDesktopChecks {
     checks.add('quality auto finds out at once that the link is good', !!better, {
       state: await viewer.state(),
     });
+    // The figures come to rest first. Reports about the client go on all the while.
+    let writes = null;
+    const rests = await U.poll(
+      async () => {
+        writes = await viewer.writes(2500);
+        return Object.keys(writes).length === 0;
+      },
+      15000,
+      100
+    );
+    checks.add('while the picture stands still nothing in the viewer is written again', rests, {
+      writes,
+    });
     const during = await this.untilView((now) => now.Active);
     checks.add('the client is shown as having a session open', !!during, await this.view());
     return true;

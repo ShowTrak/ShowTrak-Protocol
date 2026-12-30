@@ -182,13 +182,33 @@ async function openViewer(devtools, { url = null, root }) {
         100
       );
     },
+    /** What the page writes in the viewer within a time, by name. */
+    writes: (ms) =>
+      page.evaluate(
+        `new Promise((resolve) => {
+          const seen = {};
+          const watch = new MutationObserver((list) => {
+            for (const { target, type, attributeName } of list) {
+              const at = target.nodeType === 1 ? target : target.parentElement;
+              const what = [type, attributeName, at?.dataset.rd || at?.className].join(' ');
+              seen[what] = (seen[what] || 0) + 1;
+            }
+          });
+          watch.observe(document.querySelector('${root} .remote-desktop'), {
+            subtree: true, childList: true, attributes: true, characterData: true,
+          });
+          setTimeout(() => { watch.disconnect(); resolve(seen); }, ${ms});
+        })`,
+        ms + 5000
+      ),
     /** Whether the picture is in the video element, and not on the canvas in reserve. */
     inVideo: () => page.evaluate(`!!${part('video')} && !${part('video')}.hidden`),
     /** The colour at each corner of the picture, as it is shown. */
     corners: () =>
       page.evaluate(`(() => {
         const shown = document.querySelector('${root} .remote-desktop-picture:not([hidden])');
-        const width = shown && (shown.videoWidth ?? shown.width);
+        if (!shown?.checkVisibility({ visibilityProperty: true })) return null;
+        const width = shown.videoWidth ?? shown.width;
         if (!width || width < 20) return null;
         const canvas = new OffscreenCanvas(width, shown.videoHeight ?? shown.height);
         const context = canvas.getContext('2d');
