@@ -1,8 +1,12 @@
-// The temporary folder what is received goes in: one of its own for each transfer, in a
-// folder only this user can read.
+// Where what is received goes: a folder that somebody picked, or a temporary one, which
+// each transfer has to itself in a folder only this user can read.
+import { randomBytes } from 'crypto';
 import os from 'os';
 import path from 'path';
+import type { FileConflicts, FileTransferProblem } from '@showtrak/protocol';
+import { ExplainFileError } from './errors';
 import { LocalFiles } from './files';
+import { PutInPlace } from './put';
 import type { FileDestination } from './receiver';
 
 const LINUX_TMPFS = 0x01021994;
@@ -53,6 +57,20 @@ function StampOf(Time: Date): string {
   return `${Day} ${[Time.getHours(), Time.getMinutes(), Time.getSeconds()].map(Two).join('.')}`;
 }
 
+/** A name beside which nothing of that name is there yet, made after the time. */
+async function MakeStamped<T>(Parent: string, Make: (Name: string) => Promise<T>): Promise<T> {
+  const Stamp = StampOf(new Date());
+  for (let Number = 1; ; Number += 1) {
+    try {
+      return await Make(Number === 1 ? Stamp : `${Stamp} (${Number})`);
+    } catch (Err) {
+      if ((Err as NodeJS.ErrnoException).code !== 'EEXIST' || Number >= 1000) throw Err;
+    }
+  }
+}
+
+const MarkBeside = (Parent: string, Name: string) => path.join(Parent, `.${Name}.incomplete`);
+
 export interface TemporaryFolder extends FileDestination {
   /** Where it is, once it was made. */
   readonly Path: string | null;
@@ -73,27 +91,75 @@ export function TemporaryPlace(AppName: string): TemporaryFolder {
     },
     async Open() {
       const Parent = await PrivateFolder(await Base, AppName);
-      const Stamp = StampOf(new Date());
-      for (let Number = 1; ; Number += 1) {
-        const Name = Number === 1 ? Stamp : `${Stamp} (${Number})`;
+      return await MakeStamped(Parent, async (Name) => {
         const Folder = path.join(Parent, Name);
-        const Mark = path.join(Parent, `.${Name}.incomplete`);
-        try {
-          await LocalFiles.mkdir(Folder, { mode: 0o700 });
-        } catch (Err) {
-          if ((Err as NodeJS.ErrnoException).code !== 'EEXIST' || Number >= 1000) throw Err;
-          continue;
-        }
+        const Mark = MarkBeside(Parent, Name);
+        await LocalFiles.mkdir(Folder, { mode: 0o700 });
         await LocalFiles.writeFile(Mark, '');
         Made = { Folder, Mark };
         return Folder;
-      }
+      });
     },
     async Keep() {
       if (Made) await LocalFiles.rm(Made.Mark, { force: true });
     },
     async Discard() {
       if (Made) await RemoveMarked(Made.Folder, Made.Mark);
+    },
+  };
+}
+
+/** What a transfer has of its own in a folder somebody picked, while it is under way. */
+const PART = /^\.ShowTrak [0-9a-f]{16}\.incomplete$/;
+
+export interface PickedFolder extends FileDestination {
+  /** Once it is over: where things ended up, at the top of the folder. */
+  readonly Placed: string[];
+}
+
+/**
+ * A folder somebody picked. Nothing is seen in it before all of it is there: until then
+ * it is in a hidden folder inside, on the same disk, so that putting it in place takes no
+ * time and a transfer that is stopped leaves nothing behind.
+ */
+export function FolderPlace(
+  AppName: string,
+  Folder: string,
+  Conflicts: FileConflicts
+): PickedFolder {
+  const Placed: string[] = [];
+  let Made: { Part: string; Mark: string } | null = null;
+  return {
+    Disk: Folder,
+    Placed,
+    async Open() {
+      const Part = path.join(Folder, `.ShowTrak ${randomBytes(8).toString('hex')}.incomplete`);
+      // Noted first: one that was cut off is then found again, wherever it is.
+      const Parent = await PrivateFolder(await TemporaryBase(), AppName);
+      const Mark = await MakeStamped(Parent, async (Name) => {
+        const At = MarkBeside(Parent, Name);
+        await LocalFiles.writeFile(At, Part, { flag: 'wx' });
+        return At;
+      });
+      Made = { Part, Mark };
+      await LocalFiles.mkdir(Part);
+      return Part;
+    },
+    async Keep() {
+      if (!Made) return;
+      const Problems: FileTransferProblem[] = [];
+      for (const Name of await LocalFiles.readdir(Made.Part)) {
+        try {
+          Placed.push(await PutInPlace(path.join(Made.Part, Name), Folder, Name, Conflicts));
+        } catch (Err) {
+          Problems.push({ Path: Name, Error: ExplainFileError(Err) });
+        }
+      }
+      await RemoveMarked(Made.Part, Made.Mark);
+      return Problems;
+    },
+    async Discard() {
+      if (Made) await RemoveMarked(Made.Part, Made.Mark);
     },
   };
 }
@@ -113,7 +179,11 @@ export async function ClearAbandonedTransfers(AppName: string): Promise<number> 
     for (const Name of await LocalFiles.readdir(Parent)) {
       const Folder = MARK.exec(Name)?.[1];
       if (!Folder) continue;
-      await RemoveMarked(path.join(Parent, Folder), path.join(Parent, Name));
+      const Mark = path.join(Parent, Name);
+      const Elsewhere = await LocalFiles.readFile(Mark, 'utf8');
+      if (Elsewhere && !(path.isAbsolute(Elsewhere) && PART.test(path.basename(Elsewhere))))
+        continue;
+      await RemoveMarked(Elsewhere || path.join(Parent, Folder), Mark);
       Removed += 1;
     }
   } catch (Err) {

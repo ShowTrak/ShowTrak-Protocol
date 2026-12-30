@@ -2,8 +2,8 @@
 // either direction (Server 3.38.1+, Client 3.32.1+).
 //
 // It belongs to no feature. Whatever wants files moved names a purpose, and a client
-// says which purposes it takes, and in which directions. Remote Desktop is the first:
-// files dropped on a client's screen.
+// says which purposes it takes, and in which directions. There are two: files dropped on a
+// client's screen in Remote Desktop, and the Files tab (./file-browser).
 //
 //   1. The server says `FileTransfer: true` in its `GetServerCapabilities` reply.
 //   2. A client that has the feature answers with `FileTransferAvailability`, on
@@ -17,6 +17,8 @@
 // What is said on that connection is in docs/file-transfer.md; its messages are typed
 // below. Both ends run the same code (src/runtime/file-transfer), so either can send.
 
+import type { FileConflicts } from './file-browser';
+
 /** Identifies one transfer. Chosen by the server; it stays the same over reconnections. */
 export type FileTransferID = string;
 
@@ -24,7 +26,7 @@ export type FileTransferID = string;
 export type FileTransferDirection = 'to-client' | 'to-server';
 
 /** What a transfer is for: what the client goes by when it decides whether to take part. */
-export type FileTransferPurpose = 'remote-desktop';
+export type FileTransferPurpose = 'remote-desktop' | 'files';
 
 /**
  * What the receiving machine does with what arrived.
@@ -40,6 +42,8 @@ export interface FileTransferAvailability {
   /** File Management is switched off on the client: nothing is offered. */
   Disabled?: true;
   Offers: { Purpose: FileTransferPurpose; Directions: FileTransferDirection[] }[];
+  /** Its files can be looked through as well (./file-browser). */
+  Browse?: true;
 }
 
 /** Start a transfer, or go on with one whose connection was lost. */
@@ -51,6 +55,10 @@ export interface FileTransferStartRequest {
   Direction: FileTransferDirection;
   /** `to-client`: what to do once everything is there. */
   WhenDone?: FileTransferWhenDone;
+  /** `to-client`: the folder it goes in. Without one, a temporary folder of its own. */
+  Folder?: string;
+  /** With `Folder`: what to do about something of the same name. */
+  Conflicts?: FileConflicts;
   /** `to-server`: what to send, as absolute paths on the client. */
   Sources?: string[];
   /** The transfer was under way: a client that does not know it any more refuses. */

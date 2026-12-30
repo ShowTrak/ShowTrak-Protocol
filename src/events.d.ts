@@ -57,6 +57,14 @@ import type {
   RemoteDesktopStillResult,
 } from './remote-desktop';
 import type {
+  FileJobID,
+  FileJobProgress,
+  FileJobRequest,
+  FileJobStartResult,
+  FileReply,
+  FileRequest,
+} from './file-browser';
+import type {
   FileTransferAvailability,
   FileTransferID,
   FileTransferStartRequest,
@@ -218,6 +226,8 @@ export interface ClientToServerEvents {
    * A client that predates the feature never sends it.
    */
   FileTransferAvailability: (availability: FileTransferAvailability) => void;
+  /** How far a job is (see ./file-browser), several times a second at most. */
+  FileJobProgress: (progress: FileJobProgress) => void;
 }
 
 /** Events emitted by the server and handled by the client. */
@@ -347,4 +357,12 @@ export interface ServerToClientEvents {
   ) => void;
   /** Stop a transfer, and remove what arrived of it. */
   FileTransferCancel: (transferId: FileTransferID) => void;
+  /**
+   * Look at the files of the client, or do something small with one (Client 3.32.1+).
+   * Only sent to a client that said `Browse` in its `FileTransferAvailability`.
+   */
+  FileRequest: (request: FileRequest, callback: (reply: FileReply) => void) => void;
+  /** Copy, move or delete on the client. `FileJobProgress` follows. */
+  FileJobStart: (request: FileJobRequest, callback: (result: FileJobStartResult) => void) => void;
+  FileJobCancel: (jobId: FileJobID) => void;
 }

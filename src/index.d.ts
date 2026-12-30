@@ -17,6 +17,7 @@ export * from './execution';
 export * from './terminal';
 export * from './remote-desktop';
 export * from './file-transfer';
+export * from './file-browser';
 export * from './elevation';
 export * from './scripts';
 export * from './variables';

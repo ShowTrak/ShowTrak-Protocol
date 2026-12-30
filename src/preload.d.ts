@@ -57,6 +57,14 @@ import type {
   RemoteDesktopWallRequest,
 } from './remote-desktop';
 import type {
+  FileConflicts,
+  FileJobID,
+  FileJobView,
+  FileJobWish,
+  FileReply,
+  FileRequest,
+} from './file-browser';
+import type {
   FileTransferID,
   FileTransferPurpose,
   FileTransferView,
@@ -837,6 +845,36 @@ export interface ShowTrakAPI {
   /** The transfers with a client that are going on, or ended a moment ago. */
   GetFileTransfers(UUID: string): Promise<FileTransferView[]>;
   OnFileTransferChanged(callback: (transfer: FileTransferView) => void): Unsubscribe;
+
+  // ---- Files of a client ------------------------------------------------------
+  // The Files tab (./file-browser). Desktop only. What comes and goes are transfers,
+  // shown with the same views as any other.
+  /** Ask a client one thing. A long listing arrives whole. */
+  RequestFiles(UUID: string, Request: FileRequest): Promise<FileReply>;
+  /** Send files of this machine to a folder there. Starts at once. */
+  UploadFiles(
+    UUID: string,
+    Paths: string[],
+    Folder: string,
+    Conflicts: FileConflicts
+  ): Promise<ResultTuple<FileTransferView>>;
+  /**
+   * Fetch files and folders from there. To the downloads folder of this machine, or to
+   * one that is asked for with `Choose`: then the answer is null when nobody chose.
+   */
+  DownloadFiles(
+    UUID: string,
+    Paths: string[],
+    Choose: boolean
+  ): Promise<ResultTuple<FileTransferView | null>>;
+  /** Show what a transfer brought in this machine's file browser. */
+  ShowDownload(TransferID: FileTransferID): Promise<unknown>;
+  /** Copy, move or delete there. */
+  StartFileJob(UUID: string, Wish: FileJobWish): Promise<ResultTuple<FileJobView>>;
+  CancelFileJob(JobID: FileJobID): Promise<unknown>;
+  OnFileJobChanged(callback: (job: FileJobView) => void): Unsubscribe;
+  /** Paste into what has the focus, as the shortcut would. */
+  PasteHere(): Promise<unknown>;
 
   // ---- Live levels ----------------------------------------------------------
   // Audio meters for the checks on one monitor that have live levels turned on,

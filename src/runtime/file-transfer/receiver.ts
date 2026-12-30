@@ -7,6 +7,7 @@ import type {
   FileTransferEntry,
   FileTransferFailure,
   FileTransferMessage,
+  FileTransferProblem,
   FileTransferResult,
   FileTransferTotals,
 } from '@showtrak/protocol';
@@ -32,8 +33,8 @@ export interface FileDestination {
   Disk: string | Promise<string>;
   /** Make the folder they go in. Asked once, when it is known that they fit. */
   Open(): Promise<string>;
-  /** Everything is there. */
-  Keep(): Promise<void>;
+  /** Everything is there. Answers what could not be put where it belongs, if anything. */
+  Keep(): Promise<FileTransferProblem[] | void>;
   /** It came to nothing: what was made goes. */
   Discard(): Promise<void>;
 }
@@ -457,7 +458,10 @@ export class FileReceiver {
         await this.#MakeLink(Entry);
       }
       this.#GoOn();
-      await this.#Destination.Keep();
+      for (const { Path, Error } of (await this.#Destination.Keep()) ?? []) {
+        this.#Result.Failed += 1;
+        this.#Describe(Path, Error);
+      }
       this.#GoOn();
       return this.#Result;
     })();
