@@ -8,6 +8,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
+const { Duplex } = require('node:stream');
 
 const {
   ScanSources,
@@ -23,6 +24,7 @@ const {
   NumberedName,
   LinkStaysInside,
 } = require('../../dist/runtime/file-transfer/names');
+const { TransferLink } = require('../../dist/runtime/file-transfer/link');
 const { DiskPace } = require('../../dist/runtime/file-transfer/pace');
 const { PlanSlabs, SLAB_BYTES } = require('../../dist/runtime/file-transfer/reader');
 
@@ -634,4 +636,19 @@ test('large files are flushed as they come in, and never far ahead of the disk',
   await assert.rejects(pace.Flush(cannot('EIO'), 0));
   await pace.Flush(slow, 0);
   assert.equal(running, 0, 'a disk that failed holds nobody up');
+});
+
+test('a connection that goes in the middle of a write holds nothing up', async () => {
+  const stuck = new Duplex({ read() {}, write() {} });
+  const nothing = () => {};
+  const link = new TransferLink(stuck, {
+    Message: nothing,
+    Data: nothing,
+    Broken: nothing,
+    Lost: nothing,
+  });
+  const sent = Promise.all([link.SendFrames(Buffer.alloc(9)), link.SendFrames(Buffer.alloc(9))]);
+  stuck.destroy();
+  await sent;
+  await link.SendFrames(Buffer.alloc(9));
 });

@@ -76,6 +76,8 @@ export class TransferLink {
   #Paused = false;
   #HeardAt = Date.now();
   #SaidAt = 0;
+  /** Writes nobody has said anything about yet. */
+  readonly #Writing = new Set<() => void>();
 
   readonly #Header = Buffer.alloc(DATA_HEADER_BYTES);
   #HeaderBytes = 0;
@@ -91,7 +93,11 @@ export class TransferLink {
     Socket.on('data', (Chunk: Buffer) => this.#Read(Chunk));
     Socket.on('error', () => this.#Lose());
     Socket.on('end', () => this.#Lose());
-    Socket.on('close', () => this.#Lose());
+    Socket.on('close', () => {
+      this.#Lose();
+      // Not every stream says what became of a write it was in the middle of.
+      for (const Settle of [...this.#Writing]) Settle();
+    });
     this.#Timer = setInterval(() => this.#Tick(), PING_MS);
     this.#Timer.unref();
   }
@@ -115,8 +121,15 @@ export class TransferLink {
   SendFrames(Frames: Buffer): Promise<void> {
     if (this.#Closed) return Promise.resolve();
     this.#SaidAt = Date.now();
-    // Its callback also comes, with an error, when the connection goes: `Lost` says so.
-    return new Promise((Resolve) => this.#Socket.write(Frames, () => Resolve()));
+    return new Promise((Resolve) => {
+      const Settle = () => {
+        this.#Writing.delete(Settle);
+        Resolve();
+      };
+      this.#Writing.add(Settle);
+      // With an error too, when the connection goes: `Lost` says so.
+      this.#Socket.write(Frames, Settle);
+    });
   }
 
   /** Take nothing more for now: the other end will notice, and wait. */
