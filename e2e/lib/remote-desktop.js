@@ -156,6 +156,13 @@ class RemoteDesktopChecks {
       seen: await viewer.corners(),
       expected: monitor.colours,
     });
+    // The dialog takes the monitor's shape, once that has been reported.
+    let beside = null;
+    const whole = await U.poll(async () => {
+      beside = await viewer.beside();
+      return beside.every((free) => Math.abs(free) <= 1);
+    }, 20000);
+    checks.add('and reaches every edge of its place', !!whole, { beside });
     // It falls back to a canvas where the display does not take it straight away,
     // which works, but costs several times as much.
     checks.add('and goes straight to the display', await viewer.inVideo());

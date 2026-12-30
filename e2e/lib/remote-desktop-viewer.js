@@ -201,6 +201,13 @@ async function openViewer(devtools, { url = null, root }) {
       ),
     /** Whether the picture is in the video element, and not on the canvas in reserve. */
     inVideo: () => page.evaluate(`!!${part('video')} && !${part('video')}.hidden`),
+    /** How much of the viewer, across and down, the picture leaves free. */
+    beside: () =>
+      page.evaluate(`(() => {
+        const [place, picture] = [document.querySelector('${root} .remote-desktop'), ${part('frame')}]
+          .map((element) => element.getBoundingClientRect());
+        return [place.width - picture.width, place.height - picture.height].map(Math.round);
+      })()`),
     /** The colour at each corner of the picture, as it is shown. */
     corners: () =>
       page.evaluate(`(() => {
