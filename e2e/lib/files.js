@@ -28,7 +28,8 @@ const LOOK = `(() => {
     chosen: items.filter((item) => item.classList.contains('is-chosen')).map(label),
     count: part('count').textContent,
     overlay: shown(part('overlay')) ? part('overlay-text').textContent : null,
-    bar: shown(bar) ? bar.querySelector('[data-rdf="name"]').textContent : null,
+    bar: shown(bar) ? bar.querySelector('[data-rdf="name"]').title : null,
+    say: shown(part('say')) ? part('say').textContent : null,
     question: document.querySelector('#CONFIRM_TOAST_MESSAGE')?.textContent ?? null,
   };
 })()`;
@@ -261,6 +262,28 @@ async function openWhileClosing(page, uuid) {
   return !!(await U.poll(() => page.evaluate(there), 3000, 100));
 }
 
+/** The Files tab of a client, whatever client's window is open now. */
+async function openFiles(page, uuid) {
+  await page.evaluate(
+    `(async () => {
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      const modal = document.querySelector('#SHOWTRAK_CLIENT_INFO');
+      bootstrap.Modal.getInstance(modal)?.hide();
+      for (let i = 0; i < 100 && modal.style.display === 'block'; i += 1) await wait(20);
+      document.querySelector('.SHOWTRAK_PC[data-uuid=${JSON.stringify(uuid)}]')
+        .dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      for (let i = 0; i < 100 && !modal.classList.contains('show'); i += 1) await wait(20);
+      await wait(500);
+      document.querySelector('#CLIENT_INFO_NAV [data-client-info-tab-target="files"]').click();
+      // It grows for this tab: what is measured before it has moves away again.
+      await wait(500);
+    })()`,
+    20000
+  );
+  const tab = new FilesTab(page);
+  return tab.until((now) => now.names.length || now.overlay || now.blocked);
+}
+
 async function checkFilesTab({ stack, checks, devtools, clientDir }) {
   const page = await openSession(devtools);
   try {
@@ -304,4 +327,4 @@ async function checkFilesTab({ stack, checks, devtools, clientDir }) {
   }
 }
 
-module.exports = { checkFilesTab };
+module.exports = { checkFilesTab, FilesTab, openFiles, same, CTRL };

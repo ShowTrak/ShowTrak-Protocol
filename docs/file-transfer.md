@@ -32,6 +32,25 @@ every transfer, and `FolderPlace`, a folder that is there already. The purpose
 do about `Conflicts` in its `FileTransferStart`: it is the way files come and go in the
 Files tab (`docs/file-browser.md`).
 
+## From one client to another
+
+The server stands in the middle. It asks the one that has the files as it does for a
+download (`to-server`, with `Sources`), the other as for an upload (`to-client`, with
+`Folder` and `Conflicts`), under one `TransferID`, and `FileRelay` joins the two
+connections. Neither client can tell, so an older one with the Files tab can take part.
+
+- What comes in on one connection goes out on the other as it is. Nothing is written to
+  the server's disk, and it holds 4 MB at most: when the receiver is slower, the sender
+  waits.
+- It only looks at `offer`, `progress`, `done` and `stop`, to say how far it is.
+- When either connection is lost it hangs up on the other as well, and asks for both
+  again. The ends then go on from where the receiver was, as they always do.
+- A client takes part in one transfer at a time: one between two waits until it is the
+  next for both.
+
+On the server that is `FileTransferManager.Carry`. The view of such a transfer has
+`Between`, with both clients; its `UUID` is the one that receives.
+
 ## Opening
 
 1. The server sends `FileTransferStart` with a random token (32 bytes, hex). It keeps

@@ -153,6 +153,9 @@ drops a folder of this machine on one of the Client, downloads one and deletes a
 That file goes to the bin of the account, with a `HOME` in the work dir. An older Client is
 only looked at: the tab says which version it takes.
 
+Then a second client is started, with an identity of its own, and files are copied and cut
+on one and pasted on the other (`lib/files-between-clients.js`).
+
 ## Services
 
 `interop.js` also checks service monitoring where both apps have it: the Client's

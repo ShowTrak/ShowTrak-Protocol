@@ -43,6 +43,13 @@ of one within 5 seconds of that takes it for lost with a restart of the client.
 named in `NotBinned`; the server asks its user again, and sends a second job with
 `Forever`.
 
+## From one client to another
+
+Files copied or cut on one client and pasted on another are not a job but a transfer
+(`docs/file-transfer.md`). What was cut goes to the Recycle Bin or Trash of the client it
+came from, once all of it arrived. When anything is missing on the other side it all
+stays, and when it cannot go there it stays as well, and the server says so.
+
 ## The program
 
 The client starts `showtrak-desktop files` (`native/remote-desktop` in ShowTrakClient) with
