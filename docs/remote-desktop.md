@@ -68,6 +68,12 @@ while the count of frames is still within its limit.
 With `auto` the Server may start at `minimal` and change the preset right after the
 first frame, so a source must take a new preset at any moment of a session.
 
+`rate` holds a source to fewer frames than its preset has, or with null no longer. The
+size and the bandwidth stay as they are, and the newest picture is what is sent when a
+frame is due. The Server uses it for a session that is not being worked with: 5 a second
+in a window that is not the selected one, one every 2 seconds in a window nobody can see.
+When it is lifted, the picture as it is then comes at once.
+
 | Preset     | Shown as | Fits in   | Frames/s | Ceiling    |
 | ---------- | -------- | --------- | -------- | ---------- |
 | `sharp`    | High     | 2560x1440 | 30       | 8 Mbit/s   |

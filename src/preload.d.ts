@@ -43,6 +43,7 @@ import type {
   TerminalSessionView,
 } from './terminal';
 import type {
+  RemoteDesktopAttention,
   RemoteDesktopEventPush,
   RemoteDesktopExitPush,
   RemoteDesktopFramePush,
@@ -779,6 +780,11 @@ export interface ShowTrakAPI {
     SessionID: RemoteDesktopSessionID,
     Quality: RemoteDesktopQuality
   ): Promise<unknown>;
+  /** How closely it is being watched: a client sends fewer pictures to a window that is not. */
+  SetRemoteDesktopAttention(
+    SessionID: RemoteDesktopSessionID,
+    Attention: RemoteDesktopAttention
+  ): void;
   /** Mouse and keyboard, in order. Dropped unless the session is in control. */
   SendRemoteDesktopInput(
     SessionID: RemoteDesktopSessionID,

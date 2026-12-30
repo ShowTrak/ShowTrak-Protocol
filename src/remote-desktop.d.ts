@@ -218,6 +218,8 @@ export type RemoteDesktopSinkMessage =
   /** The operator's window has drawn this frame. */
   | { type: 'ack'; seq: number }
   | { type: 'preset'; preset: RemoteDesktopPreset }
+  /** At most this many frames a second for now; null: as many as the preset has. */
+  | { type: 'rate'; fps: number | null }
   /** The decoder needs a frame it can start from. */
   | { type: 'keyframe' }
   /** Take or let go of control. Letting go releases every key and button held. */
@@ -259,6 +261,12 @@ export interface ClientRemoteDesktopView {
    */
   Popout?: boolean;
 }
+
+/**
+ * How closely a session is being watched: its window is the one being worked in, it is
+ * another one that can be seen, or it cannot be seen at all.
+ */
+export type RemoteDesktopAttention = 'active' | 'background' | 'hidden';
 
 export interface RemoteDesktopOpenOptions {
   /** `ClientDisplay.ScreenNumber`. The primary monitor when omitted. */
