@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const U = require('./util');
 const A = require('./apps');
+const { rendererEval } = require('./cdp');
 
 const LINUX_TMPFS = 0x01021994;
 
@@ -190,9 +191,47 @@ async function checkFiles(run) {
   checks.add('the bar goes by itself', !!gone, await look(viewer));
 }
 
+/** File Management in the client's own window, which has to be open. */
+async function checkSwitchedOff(run) {
+  const { checks, viewer, stack } = run;
+  const choose = async (allowed) => {
+    const button = `document.querySelector('[data-files-allowed="${allowed}"]')`;
+    await rendererEval(stack.clientDevtools, `${button}.click()`);
+    return U.poll(
+      () => rendererEval(stack.clientDevtools, `${button}.ariaChecked === 'true'`),
+      3000
+    );
+  };
+  const folder = makeFolder(stack, 'Not now');
+  checks.add('File Management can be switched off on the client', !!(await choose(false)));
+  await U.sleep(500);
+  await drop(viewer, [folder]);
+  const said = await U.poll(
+    () =>
+      viewer.evaluate(`(() => {
+        const say = document.querySelector('.remote-desktop [data-rd="say"]');
+        return say.classList.contains('d-none') ? '' : say.textContent;
+      })()`),
+    5000
+  );
+  const now = await look(viewer);
+  checks.add(
+    'files dropped then are not sent, and why is said',
+    said === 'File Management is disabled on this client.' && !now.card && !now.bar,
+    { said, ...now }
+  );
+  await choose(true);
+  await U.sleep(500);
+  await drop(viewer, [folder]);
+  const asked = await until(viewer, ({ card }) => card?.ready, 15000);
+  checks.add('switched on again, they are taken', !!asked, await look(viewer));
+  await press(viewer, 'no');
+}
+
 module.exports = {
   arrivals,
   checkFiles,
+  checkSwitchedOff,
   drop,
   ended,
   listArrivals,
