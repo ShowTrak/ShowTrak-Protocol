@@ -749,8 +749,11 @@ export interface ShowTrakAPI {
   ): void;
   /** Ctrl+Alt+Del. */
   SendRemoteDesktopSecureAttention(SessionID: RemoteDesktopSessionID): Promise<unknown>;
-  /** This frame has been drawn (or thrown away): the client may send more. */
-  AckRemoteDesktopFrame(SessionID: RemoteDesktopSessionID, Seq: number): void;
+  /**
+   * Every frame up to this one has been drawn or thrown away, `Dropped` of those since the
+   * last call: the client may send more.
+   */
+  AckRemoteDesktopFrame(SessionID: RemoteDesktopSessionID, Seq: number, Dropped?: number): void;
   /** The decoder lost its place and needs a frame it can start from. */
   RequestRemoteDesktopKeyframe(SessionID: RemoteDesktopSessionID): void;
   OnRemoteDesktopFrame(callback: (frame: RemoteDesktopFramePush) => void): Unsubscribe;
