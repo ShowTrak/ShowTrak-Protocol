@@ -32,8 +32,9 @@ export class FileSender {
   #Manifest: FileManifest | null = null;
   #Link: TransferLink | null = null;
   #Outcome: TransferOutcome | null = null;
-  /** Files that had changed since they were listed when their first byte was read. */
-  readonly #Seen = new Map<number, number>();
+  /** The connection an offer was made on, and the one it was accepted on: once each. */
+  #Offered: TransferLink | null = null;
+  #Accepted: TransferLink | null = null;
 
   constructor(Manifest: FileManifest | Promise<FileManifest>, Hooks: TransferHooks) {
     this.#Hooks = Hooks;
@@ -68,8 +69,10 @@ export class FileSender {
     this.#Link = Link;
     this.#Listing.then(
       (Manifest) => {
+        if (this.#Link !== Link) return;
         this.#Manifest = Manifest;
         const { Files, Folders, Bytes } = Manifest;
+        this.#Offered = Link;
         Link.Send({ type: 'offer', version: 1, Files, Folders, Bytes });
       },
       (Err: Error) => this.Stop('failed', Err.message)
@@ -95,6 +98,11 @@ export class FileSender {
     if (this.#Link !== Link) return;
     switch (Message.type) {
       case 'accept': {
+        // Every one starts reading and sending from the position in it.
+        if (this.#Offered !== Link || this.#Accepted === Link) {
+          throw new TransferProtocolError('Nothing to accept');
+        }
+        this.#Accepted = Link;
         const { entries: Entries, index: Index, offset: Offset } = Message;
         const Count = this.#Manifest?.Entries.length ?? -1;
         if (![Entries, Index, Offset].every(IsCount) || Entries > Count || Index > Count) {
@@ -123,7 +131,7 @@ export class FileSender {
   async #Send(Link: TransferLink, From: Position): Promise<void> {
     const Manifest = this.#Manifest;
     if (!Manifest) return;
-    const Reader = new SlabReader(Manifest.Entries, Manifest.Paths, this.#Seen);
+    const Reader = new SlabReader(Manifest.Entries, Manifest.Paths);
     const Plan = PlanSlabs(Manifest.Entries, From);
     const Ahead: Promise<ReadSlab>[] = [];
     const Unsent: Promise<void>[] = [];

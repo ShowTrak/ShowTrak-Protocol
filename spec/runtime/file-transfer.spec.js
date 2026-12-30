@@ -264,9 +264,57 @@ test('a file that cannot be sent is left out, and named', { skip: ON_WINDOWS }, 
   assert.equal(Got.Result.Failed, 2);
   assert.deepEqual(Got.Result.Problems, [
     { Path: 'Set/gone.txt', Error: 'It is no longer there' },
-    { Path: 'Set/shrunk.bin', Error: 'It changed while it was being sent' },
+    { Path: 'Set/shrunk.bin', Error: 'It changed after it was picked' },
   ]);
   assert.deepEqual(Object.keys(Tree(To)), ['Set', 'Set/a.txt', 'Set/z.txt']);
+});
+
+test('a file that was saved again since it was listed is left out, whatever its size', async (t) => {
+  const From = tempDir(t);
+  const To = tempDir(t);
+  const Later = new Date(Date.now() + 5000);
+  for (const Name of ['grown.bin', 'same size.bin', 'left alone.bin']) {
+    fs.writeFileSync(path.join(From, Name), crypto.randomBytes(3_000_000));
+  }
+  const Manifest = await ScanSources(fs.readdirSync(From).map((Name) => path.join(From, Name)));
+  fs.appendFileSync(path.join(From, 'grown.bin'), 'more');
+  fs.writeFileSync(path.join(From, 'same size.bin'), crypto.randomBytes(3_000_000));
+  fs.utimesSync(path.join(From, 'same size.bin'), Later, Later);
+  const { Got } = await transfer(t, Manifest, folderPlace(To));
+  assert.equal(Got.Result.Files, 1);
+  assert.deepEqual(
+    Got.Result.Problems.map(({ Path }) => Path),
+    ['grown.bin', 'same size.bin']
+  );
+  assert.deepEqual(Object.keys(Tree(To)), ['left alone.bin']);
+});
+
+test('a file that is saved while it is being read is left out', async (t) => {
+  const From = tempDir(t);
+  const To = tempDir(t);
+  const File = path.join(From, 'big.bin');
+  fs.writeFileSync(File, crypto.randomBytes(2_500_000));
+  const Manifest = await ScanSources([File]);
+  const RealOpen = fs.promises.open;
+  t.mock.method(fs.promises, 'open', async (Path, ...Args) => {
+    const Handle = await RealOpen(Path, ...Args);
+    if (Path !== File) return Handle;
+    const RealRead = Handle.read.bind(Handle);
+    Handle.read = async (Target, At, Length, Position) => {
+      // The first piece is the last one to be read, after somebody saved the file.
+      if (Position === 0) {
+        await new Promise((Resolve) => setTimeout(Resolve, 100));
+        fs.writeFileSync(File, crypto.randomBytes(2_500_000));
+        fs.utimesSync(File, new Date(), new Date(Date.now() + 5000));
+      }
+      return RealRead(Target, At, Length, Position);
+    };
+    return Handle;
+  });
+  const { Got } = await transfer(t, Manifest, folderPlace(To));
+  assert.equal(Got.Result.Files, 0);
+  assert.equal(Got.Result.Problems[0].Error, 'It changed after it was picked');
+  assert.deepEqual(Tree(To), {});
 });
 
 test('a file that changed while the connection was away is not stitched together', async (t) => {
@@ -290,7 +338,7 @@ test('a file that changed while the connection was away is not stitched together
   });
   assert.equal(Got.Result.Files, 0);
   assert.deepEqual(Got.Result.Problems, [
-    { Path: 'big.bin', Error: 'It changed while it was being sent' },
+    { Path: 'big.bin', Error: 'It changed after it was picked' },
   ]);
   assert.deepEqual(Tree(To), {});
 });
@@ -461,6 +509,42 @@ test('one end that did not hear that it is over is told on the next connection',
   }
 });
 
+test('stopped while it was finishing, nothing is kept and nobody is told it arrived', async (t) => {
+  const From = tempDir(t);
+  const To = tempDir(t);
+  writeTree(From, { 'one.txt': 'one' });
+  const Place = folderPlace(To);
+  let End;
+  Place.Keep = async () => End.Stop('cancelled', 'Cancelled');
+  const { Sent, Got } = await transfer(t, await ScanSources([path.join(From, 'one.txt')]), Place, {
+    OnAttach: ({ Receiver }) => (End = Receiver),
+  });
+  assert.deepEqual(Sent, { Ok: false, Code: 'cancelled', Error: 'Cancelled' });
+  assert.deepEqual(Got, Sent);
+  assert.equal(Place.Discarded, true);
+  assert.deepEqual(fs.readdirSync(To), []);
+});
+
+test('a long list waits for the disk too', async (t) => {
+  const From = tempDir(t);
+  const To = tempDir(t);
+  const Folders = {};
+  for (let N = 0; N < 4000; N += 1) Folders[`Set/${N}`] = null;
+  writeTree(From, Folders);
+  const RealMkdir = fs.promises.mkdir;
+  let Release;
+  const Slow = new Promise((Resolve) => (Release = Resolve));
+  t.mock.method(fs.promises, 'mkdir', async (...Args) => (await Slow, RealMkdir(...Args)));
+  let Socket;
+  const Done = transfer(t, await ScanSources([path.join(From, 'Set')]), folderPlace(To), {
+    OnAttach: ({ Far }) => (Socket = Far),
+  });
+  await new Promise((Resolve) => setTimeout(Resolve, 300));
+  assert.equal(Socket.isPaused(), true);
+  Release();
+  assert.equal((await Done).Got.Result.Folders, 4001);
+});
+
 test('a slow disk makes the network wait instead of filling the memory', async (t) => {
   const From = tempDir(t);
   const To = tempDir(t);
@@ -511,13 +595,15 @@ async function tell(t, ...Said) {
     Frame.writeUInt32BE(Body.length, 1);
     Near.write(Buffer.concat([Frame, Body]));
   };
-  Say({ type: 'offer', version: 1, Files: 1, Folders: 1, Bytes: 10 });
+  if (Said[0].type !== 'offer') Said.unshift(offer(1, 1, 10));
+  Say(Said.shift());
   await once(Near, 'data');
   for (const Message of Said) Say(Message);
   const Outcome = await Ended;
   return { Outcome, Inside: Tree(Inside), Outside: fs.readdirSync(To) };
 }
 
+const offer = (Files, Folders, Bytes) => ({ type: 'offer', version: 1, Files, Folders, Bytes });
 const entries = (...List) => ({ type: 'entries', from: 0, list: List });
 const END = { type: 'end', failed: 0, problems: [] };
 
@@ -530,6 +616,11 @@ for (const [Name, ...Said] of [
   ['a folder that was never sent', entries({ p: 'nowhere/evil', k: 'f', s: 0 })],
   ['a negative size', entries({ p: 'evil', k: 'f', s: -1 })],
   ['another kind of thing', entries({ p: 'evil', k: 'x' })],
+  ['another offer on the same connection', offer(1, 1, 10), offer(1, 1, 10)],
+  ['more files than offered', entries({ p: 'a', k: 'f', s: 0 }, { p: 'b', k: 'f', s: 0 })],
+  ['more folders than offered', entries({ p: 'a', k: 'd' }, { p: 'b', k: 'd' })],
+  ['more bytes than offered', entries({ p: 'a', k: 'f', s: 11 })],
+  ['a link to nothing at all', entries({ p: 'a', k: 'd' }, { p: 'a/b', k: 'l' })],
   ['a list with a gap', { type: 'entries', from: 3, list: [] }],
   ['contents of a file that is not listed', [4, 0, 'evil']],
   ['contents of a folder', entries({ p: 'a', k: 'd' }), [0, 0, 'evil']],
@@ -545,6 +636,39 @@ for (const [Name, ...Said] of [
     assert.deepEqual(Outside, ['inside']);
   });
 }
+
+test('a receiver that accepts twice, or before anything was offered, is not believed', async (t) => {
+  const From = tempDir(t);
+  writeTree(From, { 'big.bin': crypto.randomBytes(9_000_000) });
+  const accept = { type: 'accept', entries: 0, index: 0, offset: 0 };
+  for (const Early of [true, false]) {
+    let Offer;
+    const Listing = new Promise((Resolve) => (Offer = Resolve));
+    let End;
+    const Ended = new Promise((Resolve) => (End = Resolve));
+    const Sender = new FileSender(Listing, { OnEnd: End });
+    const [Near, Far] = await connect(t);
+    Far.on('error', () => {});
+    const Say = () => {
+      const Body = Buffer.from(JSON.stringify(accept));
+      const Head = Buffer.alloc(5);
+      Head[0] = 1;
+      Head.writeUInt32BE(Body.length, 1);
+      Far.write(Buffer.concat([Head, Body]));
+    };
+    Sender.Attach(Near);
+    const Manifest = await ScanSources([path.join(From, 'big.bin')]);
+    if (Early) {
+      Say();
+    } else {
+      Offer(Manifest);
+      await once(Far, 'data');
+      Say();
+      Say();
+    }
+    assert.equal((await Ended).Error, 'The other end sent something that makes no sense');
+  }
+});
 
 test(
   'a link never leads out, and nothing is written through one',
@@ -575,6 +699,7 @@ test(
 test('two folders that are one here are kept apart', { skip: !ON_WINDOWS }, async (t) => {
   const { Inside } = await tell(
     t,
+    offer(1, 2, 0),
     entries({ p: 'Audio', k: 'd' }, { p: 'audio', k: 'd' }, { p: 'audio/x', k: 'f', s: 0 }),
     END
   );

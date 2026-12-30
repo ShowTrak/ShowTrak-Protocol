@@ -13,6 +13,8 @@ import { LinkStaysInside, NumberedName } from './names';
 const AT_ONCE = 64;
 /** The list is kept in memory, on both ends. */
 export const MAX_ENTRIES = 1_000_000;
+/** And so are the names in it, all of them together. */
+export const MAX_NAME_CHARS = 200_000_000;
 /** How many problems are described. All of them are counted. */
 export const MAX_PROBLEMS = 20;
 
@@ -38,6 +40,7 @@ class Scan {
     Problems: [],
   };
   readonly #Signal: AbortSignal | undefined;
+  #NameChars = 0;
 
   constructor(Signal?: AbortSignal) {
     this.#Signal = Signal;
@@ -53,6 +56,10 @@ class Scan {
   #Add(Entry: FileTransferEntry, Local: string): void {
     if (this.Manifest.Entries.length >= MAX_ENTRIES) {
       throw new Error(`More than ${MAX_ENTRIES.toLocaleString('en')} files cannot be sent at once`);
+    }
+    this.#NameChars += Entry.p.length + (Entry.t?.length ?? 0);
+    if (this.#NameChars > MAX_NAME_CHARS) {
+      throw new Error('These are too many files with long names to be sent at once');
     }
     this.Manifest.Entries.push(Entry);
     this.Manifest.Paths.push(Local);

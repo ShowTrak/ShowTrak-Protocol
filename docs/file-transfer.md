@@ -60,6 +60,14 @@ ends the transfer.
 | `end`                                |                                        |
 |                                      | `done`: what arrived                   |
 
+One `offer` and one `accept` on each connection, in that order. Another ends the
+transfer.
+
+A file is only sent as it was listed. When its size or its modification time is another
+one, as it is opened or once all of it was read, the sender says `skip` and it counts as
+failed: a file that somebody saves meanwhile never arrives as parts of two versions. The
+server counts again before it sends when the first count is more than 5 seconds old.
+
 Nothing waits for an answer between `accept` and `done`, so many small files travel as
 fast as one large one. TCP itself holds a sender back: a receiver with more than 32 MB
 that is not written yet stops reading.
@@ -71,16 +79,21 @@ it had.
 
 Each end sends `ping` when it has said nothing for 3 seconds, and takes a connection for
 lost that was silent for 12. Both keep what they have. The server asks the client again
-every 2 seconds, for 30 seconds at the start of a transfer and for 10 minutes once one
-was under way. On the new connection the sender makes the same `offer`, and `accept`
+at once, or after 2 seconds when nothing arrived over the connection before, and then
+every 2 seconds: for 30 seconds at the start of a transfer, and for 10 minutes without
+progress once one was under way. On the new connection the sender makes the same `offer`, and `accept`
 says how many entries the receiver has and up to which byte of which file. The sender
-goes on from there. When a file has changed since, it is skipped and counted as failed:
-two halves of different versions are never put together.
+goes on from there.
+
+The client remembers a transfer that is over for longer than the server asks: the word
+that everything arrived can get lost as well.
 
 A client that was restarted no longer knows the transfer, and refuses it for good.
 
 ## What a receiver holds to
 
+- What is listed never adds up to more files, folders or bytes than was offered: the free
+  space was checked for that.
 - It makes a folder of its own for every transfer, and only ever creates new files and
   folders below it. Nothing is overwritten.
 - Names are taken apart and checked, one by one: no `..`, no absolute paths, no

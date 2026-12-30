@@ -117,7 +117,7 @@ export interface FileTransferView {
   Name: string | null;
   /** All there is to send. */
   Total: FileTransferTotals;
-  /** What is on the receiver's disk by now. */
+  /** What is on the receiver's disk by now. Once it is `done`: what arrived. */
   DoneBytes: number;
   DoneFiles: number;
   /** Over the last few seconds. Zero until that is known. */

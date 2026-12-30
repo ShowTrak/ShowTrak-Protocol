@@ -11,6 +11,7 @@ const MAX_PIECES = 256;
 // Not worth a frame of its own at the end of a slab, when more of the file follows.
 const MIN_PIECE_BYTES = 64 * 1024;
 const MAX_OPEN_FILES = 32;
+const CHANGED = 'It changed after it was picked';
 
 interface Piece {
   Index: number;
@@ -65,27 +66,21 @@ interface OpenFile {
   Handle: Promise<FileHandle>;
   /** Bytes that are still to be read, or given up on. */
   Left: number;
+  /** What is being read of it now: several pieces are, at once. */
+  Reads: Set<Promise<void>>;
 }
-
-/**
- * The modification time of a file when its first byte was read, where that is not the
- * one it was listed with: the rest has to be of the same.
- */
-type Seen = Map<number, number>;
 
 export class SlabReader {
   readonly #Entries: FileTransferEntry[];
   readonly #Paths: string[];
-  readonly #Seen: Seen;
   readonly #Files = new Map<number, OpenFile>();
   readonly #Free: Buffer[] = [];
   readonly #Waiting: (() => void)[] = [];
   #Opened = 0;
 
-  constructor(Entries: FileTransferEntry[], Paths: string[], Versions: Seen) {
+  constructor(Entries: FileTransferEntry[], Paths: string[]) {
     this.#Entries = Entries;
     this.#Paths = Paths;
-    this.#Seen = Versions;
   }
 
   async Read(Slab: Slab): Promise<ReadSlab> {
@@ -94,7 +89,7 @@ export class SlabReader {
     await Promise.all(
       Slab.Pieces.map(async (Piece) => {
         try {
-          await this.#ReadPiece(Piece, Target);
+          await this.#Take(Piece, Target);
         } catch (Err) {
           Errors.set(Piece.Index, ExplainFileError(Err));
         }
@@ -108,29 +103,39 @@ export class SlabReader {
     this.#Free.push(Done.Buffer);
   }
 
-  async #ReadPiece(Piece: Piece, Target: Buffer): Promise<void> {
+  /** Read a piece, and with the last one of a file see that it is still the same file. */
+  async #Take(Piece: Piece, Target: Buffer): Promise<void> {
     const File = this.#Open(Piece);
+    const IsLast = Piece.Offset + Piece.Length === this.#Entries[Piece.Index]?.s;
+    const Before = IsLast ? [...File.Reads] : [];
+    const Reading = this.#ReadPiece(Piece, File, Target);
+    File.Reads.add(Reading);
     try {
-      const Handle = await File.Handle;
-      WriteDataHeader(Target, Piece.At, Piece.Index, Piece.Offset, Piece.Length);
-      const Start = Piece.At + DATA_HEADER_BYTES;
-      let Got = 0;
-      while (Got < Piece.Length) {
-        const { bytesRead } = await Handle.read(
-          Target,
-          Start + Got,
-          Piece.Length - Got,
-          Piece.Offset + Got
-        );
-        if (!bytesRead) throw new FileProblem('It changed while it was being sent');
-        Got += bytesRead;
-      }
-      if (Piece.Offset + Piece.Length === this.#Entries[Piece.Index]?.s) {
-        await this.#CheckUnchanged(Piece.Index, Handle);
+      await Reading.finally(() => File.Reads.delete(Reading));
+      if (IsLast) {
+        await Promise.all(Before);
+        await this.#CheckUnchanged(Piece.Index, await File.Handle);
       }
     } finally {
       File.Left -= Piece.Length;
       if (File.Left <= 0) await this.#Close(Piece.Index, File);
+    }
+  }
+
+  async #ReadPiece(Piece: Piece, File: OpenFile, Target: Buffer): Promise<void> {
+    const Handle = await File.Handle;
+    WriteDataHeader(Target, Piece.At, Piece.Index, Piece.Offset, Piece.Length);
+    const Start = Piece.At + DATA_HEADER_BYTES;
+    let Got = 0;
+    while (Got < Piece.Length) {
+      const { bytesRead } = await Handle.read(
+        Target,
+        Start + Got,
+        Piece.Length - Got,
+        Piece.Offset + Got
+      );
+      if (!bytesRead) throw new FileProblem(CHANGED);
+      Got += bytesRead;
     }
   }
 
@@ -140,33 +145,26 @@ export class SlabReader {
       const Handle = this.#Turn().then(async () => {
         const Opened = await LocalFiles.open(this.#Paths[Index] ?? '', 'r');
         try {
-          const Version = Math.round((await Opened.stat()).mtimeMs);
-          if (Offset > 0 && this.#VersionOf(Index) !== Version) {
-            throw new FileProblem('It changed while it was being sent');
-          }
-          if (this.#VersionOf(Index) !== Version) this.#Seen.set(Index, Version);
+          await this.#CheckUnchanged(Index, Opened);
         } catch (Err) {
           await Opened.close();
           throw Err;
         }
         return Opened;
       });
-      File = { Handle, Left: (this.#Entries[Index]?.s ?? 0) - Offset };
+      File = { Handle, Left: (this.#Entries[Index]?.s ?? 0) - Offset, Reads: new Set() };
       this.#Files.set(Index, File);
     }
     return File;
   }
 
-  #VersionOf(Index: number): number | undefined {
-    return this.#Seen.get(Index) ?? this.#Entries[Index]?.m;
-  }
-
-  // One that only grew (a log) is as good as it was when it was listed.
+  /** What arrives has to be the file that was listed, and never parts of two versions. */
   async #CheckUnchanged(Index: number, Handle: FileHandle): Promise<void> {
     const Info = await Handle.stat();
-    const Size = this.#Entries[Index]?.s ?? 0;
-    const Same = Math.round(Info.mtimeMs) === this.#VersionOf(Index);
-    if (!Same && Info.size <= Size) throw new FileProblem('It changed while it was being sent');
+    const Listed = this.#Entries[Index];
+    if (Info.size !== Listed?.s || Math.round(Info.mtimeMs) !== Listed.m) {
+      throw new FileProblem(CHANGED);
+    }
   }
 
   async #Close(Index: number, File: OpenFile): Promise<void> {
