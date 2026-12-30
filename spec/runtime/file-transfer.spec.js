@@ -315,33 +315,37 @@ test('what is there already is never written over', async (t) => {
   assert.equal(fs.readFileSync(path.join(To, 'notes (2).txt'), 'utf8'), 'new');
 });
 
-test('links inside stay links, and links to outside are followed', { skip: ON_WINDOWS }, async (t) => {
-  const From = tempDir(t);
-  const To = tempDir(t);
-  writeTree(From, {
-    'outside.txt': 'outside',
-    'elsewhere/x.txt': 'x',
-    'App/Versions/A/lib': 'code',
-  });
-  const App = path.join(From, 'App');
-  fs.symlinkSync('A', path.join(App, 'Versions/Current'));
-  fs.symlinkSync('Versions/Current/lib', path.join(App, 'lib'));
-  fs.symlinkSync('../../lib', path.join(App, 'Versions/A/up'));
-  fs.symlinkSync('../outside.txt', path.join(App, 'out'));
-  fs.symlinkSync('../elsewhere', path.join(App, 'folder'));
-  fs.symlinkSync('/nowhere/at/all', path.join(App, 'broken'));
-  fs.chmodSync(path.join(App, 'Versions/A/lib'), 0o755);
-  const { Got } = await transfer(t, await ScanSources([App]), folderPlace(To));
-  assert.equal(fs.readlinkSync(path.join(To, 'App/Versions/Current')), 'A');
-  assert.equal(fs.readFileSync(path.join(To, 'App/lib'), 'utf8'), 'code');
-  assert.equal(fs.readlinkSync(path.join(To, 'App/Versions/A/up')), '../../lib');
-  assert.equal(fs.readFileSync(path.join(To, 'App/out'), 'utf8'), 'outside');
-  assert.ok(fs.statSync(path.join(To, 'App/Versions/A/lib')).mode & 0o100);
-  assert.deepEqual(Got.Result.Problems, [
-    { Path: 'App/broken', Error: 'It is no longer there' },
-    { Path: 'App/folder', Error: 'It is a link to a folder somewhere else' },
-  ]);
-});
+test(
+  'links inside stay links, and links to outside are followed',
+  { skip: ON_WINDOWS },
+  async (t) => {
+    const From = tempDir(t);
+    const To = tempDir(t);
+    writeTree(From, {
+      'outside.txt': 'outside',
+      'elsewhere/x.txt': 'x',
+      'App/Versions/A/lib': 'code',
+    });
+    const App = path.join(From, 'App');
+    fs.symlinkSync('A', path.join(App, 'Versions/Current'));
+    fs.symlinkSync('Versions/Current/lib', path.join(App, 'lib'));
+    fs.symlinkSync('../../lib', path.join(App, 'Versions/A/up'));
+    fs.symlinkSync('../outside.txt', path.join(App, 'out'));
+    fs.symlinkSync('../elsewhere', path.join(App, 'folder'));
+    fs.symlinkSync('/nowhere/at/all', path.join(App, 'broken'));
+    fs.chmodSync(path.join(App, 'Versions/A/lib'), 0o755);
+    const { Got } = await transfer(t, await ScanSources([App]), folderPlace(To));
+    assert.equal(fs.readlinkSync(path.join(To, 'App/Versions/Current')), 'A');
+    assert.equal(fs.readFileSync(path.join(To, 'App/lib'), 'utf8'), 'code');
+    assert.equal(fs.readlinkSync(path.join(To, 'App/Versions/A/up')), '../../lib');
+    assert.equal(fs.readFileSync(path.join(To, 'App/out'), 'utf8'), 'outside');
+    assert.ok(fs.statSync(path.join(To, 'App/Versions/A/lib')).mode & 0o100);
+    assert.deepEqual(Got.Result.Problems, [
+      { Path: 'App/broken', Error: 'It is no longer there' },
+      { Path: 'App/folder', Error: 'It is a link to a folder somewhere else' },
+    ]);
+  }
+);
 
 test('no room for it: nothing is written, and both ends know why', async (t) => {
   const From = tempDir(t);
@@ -512,27 +516,31 @@ for (const [Name, ...Said] of [
   });
 }
 
-test('a link never leads out, and nothing is written through one', { skip: ON_WINDOWS }, async (t) => {
-  const { Outcome, Inside } = await tell(
-    t,
-    entries(
-      { p: 'a', k: 'd' },
-      { p: 'a/up', k: 'l', t: '../../..' },
-      { p: 'a/root', k: 'l', t: '/etc' },
-      { p: 'a/round', k: 'l', t: 'ok/../../..' },
-      { p: 'top', k: 'l', t: 'a' },
-      { p: 'a/ok', k: 'l', t: 'missing' },
-      // The same name as a link before it: a file of its own.
-      { p: 'a/ok', k: 'f', s: 4 }
-    ),
-    [6, 0, 'file'],
-    END
-  );
-  assert.equal(Outcome.Ok, true);
-  assert.equal(Outcome.Result.Failed, 4);
-  assert.deepEqual(Object.keys(Inside).sort(), ['a', 'a/ok', 'a/ok (2)']);
-  assert.equal(Inside['a/ok (2)'], '-> missing');
-});
+test(
+  'a link never leads out, and nothing is written through one',
+  { skip: ON_WINDOWS },
+  async (t) => {
+    const { Outcome, Inside } = await tell(
+      t,
+      entries(
+        { p: 'a', k: 'd' },
+        { p: 'a/up', k: 'l', t: '../../..' },
+        { p: 'a/root', k: 'l', t: '/etc' },
+        { p: 'a/round', k: 'l', t: 'ok/../../..' },
+        { p: 'top', k: 'l', t: 'a' },
+        { p: 'a/ok', k: 'l', t: 'missing' },
+        // The same name as a link before it: a file of its own.
+        { p: 'a/ok', k: 'f', s: 4 }
+      ),
+      [6, 0, 'file'],
+      END
+    );
+    assert.equal(Outcome.Ok, true);
+    assert.equal(Outcome.Result.Failed, 4);
+    assert.deepEqual(Object.keys(Inside).sort(), ['a', 'a/ok', 'a/ok (2)']);
+    assert.equal(Inside['a/ok (2)'], '-> missing');
+  }
+);
 
 test('two folders that are one here are kept apart', { skip: !ON_WINDOWS }, async (t) => {
   const { Inside } = await tell(
@@ -581,18 +589,18 @@ test('slabs hold every byte once, in order', () => {
 
 test('the temporary folder is private, and one that was cut off is cleared', async (t) => {
   const App = `ShowTrak Test ${process.pid}`;
-  const Cut = await TemporaryPlace(App);
+  const Cut = TemporaryPlace(App);
   const Folder = await Cut.Open();
   t.after(() => fs.rmSync(path.dirname(Folder), { recursive: true, force: true }));
   fs.writeFileSync(path.join(Folder, 'half'), 'x');
-  const Kept = await TemporaryPlace(App);
+  const Kept = TemporaryPlace(App);
   const KeptFolder = await Kept.Open();
   assert.notEqual(KeptFolder, Folder);
   await Kept.Keep();
   if (!ON_WINDOWS) assert.equal(fs.statSync(path.dirname(Folder)).mode & 0o777, 0o700);
   assert.equal(await ClearAbandonedTransfers(App), 1);
   assert.deepEqual(fs.readdirSync(path.dirname(Folder)), [path.basename(KeptFolder)]);
-  const Third = await TemporaryPlace(App);
+  const Third = TemporaryPlace(App);
   await Third.Open();
   await Third.Discard();
   assert.deepEqual(fs.readdirSync(path.dirname(Folder)), [path.basename(KeptFolder)]);

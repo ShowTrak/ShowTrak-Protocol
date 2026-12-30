@@ -1,12 +1,12 @@
 // The temporary folder what is received goes in: one of its own for each transfer, in a
 // folder only this user can read.
-import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
+import { LocalFiles } from './files';
 import type { FileDestination } from './receiver';
 
 const LINUX_TMPFS = 0x01021994;
-const MARK = /^\.(.+)\.incomplete$/;
+const MARK = /^\.(\d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d(?: \(\d+\))?)\.incomplete$/;
 
 const PrivateName = (AppName: string) => `${AppName} Files`;
 
@@ -15,8 +15,8 @@ async function TemporaryBase(): Promise<string> {
   const Base = os.tmpdir();
   if (process.platform !== 'linux') return Base;
   try {
-    const InMemory = (await fs.statfs(Base)).type === LINUX_TMPFS;
-    if (InMemory && (await fs.stat('/var/tmp')).isDirectory()) return '/var/tmp';
+    const InMemory = (await LocalFiles.statfs(Base)).type === LINUX_TMPFS;
+    if (InMemory && (await LocalFiles.stat('/var/tmp')).isDirectory()) return '/var/tmp';
   } catch {
     // Then it is what it is.
   }
@@ -25,11 +25,11 @@ async function TemporaryBase(): Promise<string> {
 
 /** Whether this is a real folder of this user's, which nobody else can write to. */
 async function IsPrivate(Folder: string): Promise<boolean> {
-  const Info = await fs.lstat(Folder);
+  const Info = await LocalFiles.lstat(Folder);
   if (!Info.isDirectory()) return false;
   if (process.platform === 'win32') return true;
   if (Info.uid !== process.getuid?.()) return false;
-  if (Info.mode & 0o077) await fs.chmod(Folder, 0o700);
+  if (Info.mode & 0o077) await LocalFiles.chmod(Folder, 0o700);
   return true;
 }
 
@@ -39,11 +39,11 @@ async function IsPrivate(Folder: string): Promise<boolean> {
  */
 async function PrivateFolder(Base: string, AppName: string): Promise<string> {
   const Folder = path.join(Base, PrivateName(AppName));
-  await fs.mkdir(Folder, { mode: 0o700 }).catch((Err: NodeJS.ErrnoException) => {
+  await LocalFiles.mkdir(Folder, { mode: 0o700 }).catch((Err: NodeJS.ErrnoException) => {
     if (Err.code !== 'EEXIST') throw Err;
   });
   if (await IsPrivate(Folder)) return Folder;
-  return await fs.mkdtemp(`${Folder} `);
+  return await LocalFiles.mkdtemp(`${Folder} `);
 }
 
 const Two = (Value: number) => String(Value).padStart(2, '0');
@@ -63,8 +63,8 @@ export interface TemporaryFolder extends FileDestination {
  * incomplete for as long as it is, so that one that was cut off by a crash or a power
  * cut can be told from one somebody wants (`ClearAbandonedTransfers`).
  */
-export async function TemporaryPlace(AppName: string): Promise<TemporaryFolder> {
-  const Base = await TemporaryBase();
+export function TemporaryPlace(AppName: string): TemporaryFolder {
+  const Base = TemporaryBase();
   let Made: { Folder: string; Mark: string } | null = null;
   return {
     Disk: Base,
@@ -72,25 +72,25 @@ export async function TemporaryPlace(AppName: string): Promise<TemporaryFolder> 
       return Made?.Folder ?? null;
     },
     async Open() {
-      const Parent = await PrivateFolder(Base, AppName);
+      const Parent = await PrivateFolder(await Base, AppName);
       const Stamp = StampOf(new Date());
       for (let Number = 1; ; Number += 1) {
         const Name = Number === 1 ? Stamp : `${Stamp} (${Number})`;
         const Folder = path.join(Parent, Name);
         const Mark = path.join(Parent, `.${Name}.incomplete`);
         try {
-          await fs.mkdir(Folder, { mode: 0o700 });
+          await LocalFiles.mkdir(Folder, { mode: 0o700 });
         } catch (Err) {
           if ((Err as NodeJS.ErrnoException).code !== 'EEXIST' || Number >= 1000) throw Err;
           continue;
         }
-        await fs.writeFile(Mark, '');
+        await LocalFiles.writeFile(Mark, '');
         Made = { Folder, Mark };
         return Folder;
       }
     },
     async Keep() {
-      if (Made) await fs.rm(Made.Mark, { force: true });
+      if (Made) await LocalFiles.rm(Made.Mark, { force: true });
     },
     async Discard() {
       if (Made) await RemoveMarked(Made.Folder, Made.Mark);
@@ -100,8 +100,8 @@ export async function TemporaryPlace(AppName: string): Promise<TemporaryFolder> 
 
 async function RemoveMarked(Folder: string, Mark: string): Promise<void> {
   // A virus scanner may still be reading what was just written.
-  await fs.rm(Folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-  await fs.rm(Mark, { force: true });
+  await LocalFiles.rm(Folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  await LocalFiles.rm(Mark, { force: true });
 }
 
 /** Remove what an earlier run of the app left incomplete. Not while a transfer runs. */
@@ -110,7 +110,7 @@ export async function ClearAbandonedTransfers(AppName: string): Promise<number> 
   let Removed = 0;
   try {
     if (!(await IsPrivate(Parent))) return 0;
-    for (const Name of await fs.readdir(Parent)) {
+    for (const Name of await LocalFiles.readdir(Parent)) {
       const Folder = MARK.exec(Name)?.[1];
       if (!Folder) continue;
       await RemoveMarked(path.join(Parent, Folder), path.join(Parent, Name));

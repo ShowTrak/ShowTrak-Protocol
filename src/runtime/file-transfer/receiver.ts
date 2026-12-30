@@ -1,7 +1,7 @@
 // The receiving end of a transfer. Nothing the other end says is taken on trust: it
 // can only put new files and folders below the one folder this end made for it.
+import { constants } from 'fs';
 import type { Duplex } from 'stream';
-import { promises as fs } from 'fs';
 import path from 'path';
 import type {
   FileTransferEntry,
@@ -10,6 +10,7 @@ import type {
   FileTransferResult,
   FileTransferTotals,
 } from '@showtrak/protocol';
+import { LocalFiles } from './files';
 import { FreeSpace, SpaceShortfall } from './disk';
 import { ExplainFileError, FileProblem, IsDiskFull } from './errors';
 import { TransferLink, TransferProtocolError } from './link';
@@ -27,7 +28,7 @@ const PROGRESS_MS = 100;
 /** Where the files go. */
 export interface FileDestination {
   /** A path on the disk they go to. */
-  Disk: string;
+  Disk: string | Promise<string>;
   /** Make the folder they go in. Asked once, when it is known that they fit. */
   Open(): Promise<string>;
   /** Everything is there. */
@@ -205,7 +206,7 @@ export class FileReceiver {
       Folders: Math.max(0, Folders - this.#Folders.size),
       Bytes: Math.max(0, Bytes - this.#SettledBytes),
     };
-    const Shortfall = SpaceShortfall(Left, await FreeSpace(this.#Destination.Disk));
+    const Shortfall = SpaceShortfall(Left, await FreeSpace(await this.#Destination.Disk));
     if (this.#Link !== Link) return;
     if (Shortfall) {
       this.Stop('space', Shortfall);
@@ -267,7 +268,7 @@ export class FileReceiver {
   ): Promise<string> {
     const Made = Parent.then(async (Folder) => {
       try {
-        const { Path } = await MakeUnused(Folder, Name, (Target) => fs.mkdir(Target));
+        const { Path } = await MakeUnused(Folder, Name, (Target) => LocalFiles.mkdir(Target));
         this.#Result.Folders += 1;
         if (IsTop) this.#NoteTop({ Path, IsFile: false });
         return Path;
@@ -429,17 +430,17 @@ export class FileReceiver {
       }
       const Folder = await (this.#Folders.get(Parts.join('/')) ?? '');
       const Full = path.join(Folder, ...Target.split('/'));
-      const Kind = await fs.stat(Full).then(
+      const Kind = await LocalFiles.stat(Full).then(
         (Info) => (Info.isDirectory() ? 'dir' : 'file'),
         () => 'file' as const
       );
       await MakeUnused(Folder, Name, async (At) => {
         try {
-          await fs.symlink(Target, At, Kind);
+          await LocalFiles.symlink(Target, At, Kind);
         } catch (Err) {
           // Windows only lets administrators and developers make them.
           if ((Err as NodeJS.ErrnoException).code !== 'EPERM' || Kind !== 'file') throw Err;
-          await fs.copyFile(Full, At, fs.constants.COPYFILE_EXCL);
+          await LocalFiles.copyFile(Full, At, constants.COPYFILE_EXCL);
         }
       });
     } catch (Err) {

@@ -1,8 +1,8 @@
 // Writing one file that is being received.
 import type { FileHandle } from 'fs/promises';
-import { promises as fs } from 'fs';
 import path from 'path';
 import type { FileTransferEntry } from '@showtrak/protocol';
+import { LocalFiles } from './files';
 import { LocalName, NumberedName } from './names';
 
 const BUFFER_BYTES = 1024 * 1024;
@@ -54,7 +54,9 @@ export class FileWriter {
     this.#Hooks = Hooks;
     this.#Opened = Turn.then(async () =>
       // Never one that is there already, and never through a link.
-      MakeUnused(await Folder, Name, (Target) => fs.open(Target, 'wx', Entry.x ? 0o777 : 0o666))
+      MakeUnused(await Folder, Name, (Target) =>
+        LocalFiles.open(Target, 'wx', Entry.x ? 0o777 : 0o666)
+      )
     );
     this.#Opened.catch((Err: unknown) => this.#Die(Err));
   }
@@ -125,7 +127,7 @@ export class FileWriter {
     }
     if (!Opened) return null;
     if (!this.#Dead) return Opened.Path;
-    await fs.rm(Opened.Path, { force: true }).catch(() => undefined);
+    await LocalFiles.rm(Opened.Path, { force: true }).catch(() => undefined);
     return null;
   }
 

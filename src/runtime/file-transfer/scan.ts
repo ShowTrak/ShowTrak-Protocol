@@ -1,12 +1,12 @@
 // What is in the files and folders that are to be sent.
 import type { Stats } from 'fs';
-import { promises as fs } from 'fs';
 import path from 'path';
 import type {
   FileTransferEntry,
   FileTransferProblem,
   FileTransferTotals,
 } from '@showtrak/protocol';
+import { LocalFiles } from './files';
 import { ExplainFileError } from './errors';
 import { LinkStaysInside, NumberedName } from './names';
 
@@ -76,7 +76,7 @@ class Scan {
   /** One of the things that were picked. A link is taken for what it points at. */
   async Pick(Local: string, Name: string): Promise<void> {
     try {
-      const Info = await fs.stat(Local);
+      const Info = await LocalFiles.stat(Local);
       if (Info.isDirectory()) await this.#Folder(Local, Name, []);
       else if (Info.isFile()) this.#AddFile(Local, Name, Info);
       else this.#Fail(Name, 'It is not a file or a folder');
@@ -90,7 +90,7 @@ class Scan {
   /** `Above` are the folders between what was picked and this one. */
   async #Folder(Local: string, Sent: string, Above: string[]): Promise<void> {
     this.#Signal?.throwIfAborted();
-    const Children = await fs.readdir(Local, { withFileTypes: true });
+    const Children = await LocalFiles.readdir(Local, { withFileTypes: true });
     this.#Add({ p: Sent, k: 'd' }, Local);
     this.Manifest.Folders += 1;
     Children.sort((A, B) => (A.name < B.name ? -1 : 1));
@@ -103,7 +103,7 @@ class Scan {
         try {
           if (Child.isDirectory()) return () => void Folders.push(Child.name);
           if (Child.isSymbolicLink()) return await this.#Link(Below, SentBelow, Above);
-          const Info = await fs.lstat(Below);
+          const Info = await LocalFiles.lstat(Below);
           if (!Info.isFile()) return () => this.#Fail(SentBelow, 'It is not a file or a folder');
           return () => this.#AddFile(Below, SentBelow, Info);
         } catch (Err) {
@@ -126,12 +126,12 @@ class Scan {
   }
 
   async #Link(Local: string, Sent: string, Above: string[]): Promise<() => void> {
-    const Target = (await fs.readlink(Local)).replaceAll(path.sep, '/');
+    const Target = (await LocalFiles.readlink(Local)).replaceAll(path.sep, '/');
     if (LinkStaysInside(Above, Target)) {
       return () => this.#Add({ p: Sent, k: 'l', t: Target }, Local);
     }
     // It points out of what is sent, where the other machine has nothing.
-    const Info = await fs.stat(Local);
+    const Info = await LocalFiles.stat(Local);
     if (Info.isFile()) return () => this.#AddFile(Local, Sent, Info);
     return () => this.#Fail(Sent, 'It is a link to a folder somewhere else');
   }

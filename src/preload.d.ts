@@ -56,6 +56,12 @@ import type {
   RemoteDesktopTakenOver,
   RemoteDesktopWallRequest,
 } from './remote-desktop';
+import type {
+  FileTransferID,
+  FileTransferPurpose,
+  FileTransferView,
+  FileTransferWhenDone,
+} from './file-transfer';
 import type { ClientVariableView, VariableView } from './variables';
 import type {
   AlertActionType,
@@ -810,6 +816,27 @@ export interface ShowTrakAPI {
    */
   SetRemoteDesktopWall(Request: RemoteDesktopWallRequest | null): Promise<ResultTuple<boolean>>;
   OnRemoteDesktopStill(callback: (still: RemoteDesktopStillPush) => void): Unsubscribe;
+  /** Where something that was dropped on the window is. Empty when it is not on a disk. */
+  PathOfDroppedFile(File: unknown): string;
+  /**
+   * Look at what is to be sent to a client. Answers at once, with a transfer that is
+   * `counting`; its views follow. Nothing is sent before `StartFileTransfer`.
+   */
+  PrepareFileTransfer(
+    UUID: string,
+    Purpose: FileTransferPurpose,
+    Paths: string[]
+  ): Promise<ResultTuple<FileTransferView>>;
+  /** Send what was prepared (`ready`). */
+  StartFileTransfer(
+    TransferID: FileTransferID,
+    WhenDone: FileTransferWhenDone
+  ): Promise<ResultTuple<FileTransferView>>;
+  /** Stop a transfer at any point, or forget one that was only prepared. */
+  CancelFileTransfer(TransferID: FileTransferID): Promise<unknown>;
+  /** The transfers with a client that are going on, or ended a moment ago. */
+  GetFileTransfers(UUID: string): Promise<FileTransferView[]>;
+  OnFileTransferChanged(callback: (transfer: FileTransferView) => void): Unsubscribe;
 
   // ---- Live levels ----------------------------------------------------------
   // Audio meters for the checks on one monitor that have live levels turned on,

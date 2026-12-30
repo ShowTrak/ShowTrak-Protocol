@@ -1,7 +1,7 @@
 // How much room there is, and how much a transfer needs.
-import { promises as fs } from 'fs';
 import path from 'path';
 import type { FileTransferTotals } from '@showtrak/protocol';
+import { LocalFiles } from './files';
 
 // Every file takes up whole blocks, and an entry in its folder.
 const PER_FILE_BYTES = 4096;
@@ -18,7 +18,7 @@ export interface DiskSpace {
 export async function FreeSpace(Target: string): Promise<DiskSpace> {
   for (let At = path.resolve(Target); ; At = path.dirname(At)) {
     try {
-      const Stats = await fs.statfs(At);
+      const Stats = await LocalFiles.statfs(At);
       return { Free: Stats.bavail * Stats.bsize, Total: Stats.blocks * Stats.bsize };
     } catch (Err) {
       const Missing = (Err as NodeJS.ErrnoException).code === 'ENOENT';

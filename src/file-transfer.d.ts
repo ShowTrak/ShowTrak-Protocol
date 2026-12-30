@@ -89,6 +89,47 @@ export interface FileTransferResult {
  */
 export type FileTransferFailure = 'space' | 'cancelled' | 'lost' | 'refused' | 'failed';
 
+// --- In ShowTrak Server ----------------------------------------------------------------
+
+/**
+ * Where a transfer is.
+ *   - `counting`    finding out what is in the files and folders that were picked
+ *   - `ready`       counted, and waiting to be confirmed
+ *   - `waiting`     another transfer with the same client comes first
+ *   - `connecting`  the client is making its connection
+ *   - `running`     files are being sent
+ *   - `resuming`    the connection was lost, and is being made again
+ *   - `done`        everything is there, except what `Failed` counts
+ *   - `failed`      it ended without completing: see `Code` and `Error`
+ */
+export type FileTransferState =
+  'counting' | 'ready' | 'waiting' | 'connecting' | 'running' | 'resuming' | 'done' | 'failed';
+
+/** A transfer, as the windows of the server are told of it. */
+export interface FileTransferView {
+  TransferID: FileTransferID;
+  /** The client. */
+  UUID: string;
+  Purpose: FileTransferPurpose;
+  Direction: FileTransferDirection;
+  State: FileTransferState;
+  /** What it is, when it is one file or folder. */
+  Name: string | null;
+  /** All there is to send. */
+  Total: FileTransferTotals;
+  /** What is on the receiver's disk by now. */
+  DoneBytes: number;
+  DoneFiles: number;
+  /** Over the last few seconds. Zero until that is known. */
+  BytesPerSecond: number;
+  /** How many could not be transferred, and the first few of them. */
+  Failed: number;
+  Problems: FileTransferProblem[];
+  /** Set for `failed`. */
+  Code: FileTransferFailure | null;
+  Error: string | null;
+}
+
 // --- On the stream connection (docs/file-transfer.md) -------------------------------
 
 /** What is in a transfer, before any of it is sent. */

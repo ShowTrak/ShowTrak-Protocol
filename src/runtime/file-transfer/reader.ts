@@ -1,8 +1,8 @@
 // Reading what is to be sent, ahead of the network: the next few megabytes, from one
 // large file or from hundreds of small ones at once, in the order they are sent.
 import type { FileHandle } from 'fs/promises';
-import { promises as fs } from 'fs';
 import type { FileTransferEntry } from '@showtrak/protocol';
+import { LocalFiles } from './files';
 import { ExplainFileError, FileProblem } from './errors';
 import { DATA_HEADER_BYTES, WriteDataHeader } from './link';
 
@@ -138,7 +138,7 @@ export class SlabReader {
     let File = this.#Files.get(Index);
     if (!File) {
       const Handle = this.#Turn().then(async () => {
-        const Opened = await fs.open(this.#Paths[Index] ?? '', 'r');
+        const Opened = await LocalFiles.open(this.#Paths[Index] ?? '', 'r');
         try {
           const Version = Math.round((await Opened.stat()).mtimeMs);
           if (Offset > 0 && this.#VersionOf(Index) !== Version) {

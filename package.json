@@ -16,6 +16,9 @@
       "runtime": [
         "dist/runtime/index.d.ts"
       ],
+      "file-transfer": [
+        "dist/runtime/file-transfer/index.d.ts"
+      ],
       "common": [
         "dist/common/index.d.ts"
       ],
@@ -43,6 +46,10 @@
     "./runtime": {
       "types": "./dist/runtime/index.d.ts",
       "default": "./dist/runtime/index.js"
+    },
+    "./file-transfer": {
+      "types": "./dist/runtime/file-transfer/index.d.ts",
+      "default": "./dist/runtime/file-transfer/index.js"
     },
     "./common": {
       "types": "./dist/common/index.d.ts",
