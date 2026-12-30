@@ -155,6 +155,9 @@ class RemoteDesktopChecks {
       seen: await viewer.corners(),
       expected: monitor.colours,
     });
+    // It falls back to a canvas where the display does not take it straight away,
+    // which works, but costs several times as much.
+    checks.add('and goes straight to the display', await viewer.inVideo());
     screen.swap();
     const changed = await viewer.untilShows(monitor);
     checks.add('the picture follows the screen when it changes', changed !== null, {
@@ -237,7 +240,9 @@ class RemoteDesktopChecks {
     if (!taken) return;
     await this.keep('control');
     const cursor = () =>
-      viewer.evaluate(`getComputedStyle(document.querySelector('${TAB} canvas')).cursor`);
+      viewer.evaluate(
+        `getComputedStyle(document.querySelector('${TAB} .remote-desktop-picture:not([hidden])')).cursor`
+      );
     checks.add(
       "the mouse over the picture is a dot, beside the client's own pointer",
       /^url\("data:image\/svg/.test(await cursor()),

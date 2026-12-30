@@ -46,8 +46,8 @@ changed, the encoder was replaced), and that frame is a key frame.
 
 ## Pace
 
-The operator's window acknowledges every frame it has drawn or thrown away
-(`ack`). `seq` covers every frame up to it. A source has at most
+The operator's window acknowledges every frame as it gives it to the display or
+throws it away (`ack`). `seq` covers every frame up to it. A source has at most
 `max(3, ceil(fps * 0.4))` frames unacknowledged. When it has that many, or its
 socket still holds more than one frame unsent, it skips the capture and does not
 compress anything: a frame that was compressed is always sent, so nothing ever has

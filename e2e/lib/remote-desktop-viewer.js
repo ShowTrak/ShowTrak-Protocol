@@ -182,12 +182,17 @@ async function openViewer(devtools, { url = null, root }) {
         100
       );
     },
-    /** The colour at each corner of the picture: the canvas's own pixels. */
+    /** Whether the picture is in the video element, and not on the canvas in reserve. */
+    inVideo: () => page.evaluate(`!!${part('video')} && !${part('video')}.hidden`),
+    /** The colour at each corner of the picture, as it is shown. */
     corners: () =>
       page.evaluate(`(() => {
-        const canvas = ${part('canvas')};
-        const context = canvas && canvas.getContext('2d');
-        if (!context || canvas.width < 20) return null;
+        const shown = document.querySelector('${root} .remote-desktop-picture:not([hidden])');
+        const width = shown && (shown.videoWidth ?? shown.width);
+        if (!width || width < 20) return null;
+        const canvas = new OffscreenCanvas(width, shown.videoHeight ?? shown.height);
+        const context = canvas.getContext('2d');
+        context.drawImage(shown, 0, 0, canvas.width, canvas.height);
         return ${JSON.stringify(CORNERS)}.map(([x, y]) => {
           const at = [Math.round(x * canvas.width) - 2, Math.round(y * canvas.height) - 2];
           const { data } = context.getImageData(at[0], at[1], 5, 5);
@@ -234,7 +239,7 @@ async function openViewer(devtools, { url = null, root }) {
     /** The mouse on the picture, at fractions of it. */
     async mouse(type, x, y, { button = 'none', buttons = 0, ...more } = {}) {
       const box = await page.evaluate(`(() => {
-        const { left, top, width, height } = ${part('canvas')}.getBoundingClientRect();
+        const { left, top, width, height } = ${part('frame')}.getBoundingClientRect();
         return { left, top, width, height };
       })()`);
       await page.call('Input.dispatchMouseEvent', {

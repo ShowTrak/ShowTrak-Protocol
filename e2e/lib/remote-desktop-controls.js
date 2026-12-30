@@ -83,7 +83,7 @@ async function popOut(run) {
 /** The controls in it: out of the way of the picture, and there when they are wanted. */
 async function checkIsland(run, own, controls) {
   const { checks } = run;
-  const [picture, stage] = [await own.middle('[data-rd="canvas"]'), await own.middle('')];
+  const [picture, stage] = [await own.middle('[data-rd="frame"]'), await own.middle('')];
   await own.pointAt(picture);
   const away = await own.until((now) => now.floating && !now.island, 8000);
   checks.add('the controls leave the picture by themselves', !!away, await own.state());
