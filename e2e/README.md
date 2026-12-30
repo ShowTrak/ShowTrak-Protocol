@@ -145,6 +145,14 @@ xvfb-run -a node file-transfer-link.js --server ../../ShowTrakServer \
   --client ../../ShowTrakClient --only speed,cut,slow,cancel --mb 1000
 ```
 
+## Files
+
+Where both apps have the Files tab, `interop.js` works in it with a real mouse and real
+keys: it opens a folder made for the check, renames, makes a folder, copies, moves,
+drops a folder of this machine on one of the Client, downloads one and deletes a file.
+That file goes to the bin of the account, with a `HOME` in the work dir. An older Client is
+only looked at: the tab says which version it takes.
+
 ## Services
 
 `interop.js` also checks service monitoring where both apps have it: the Client's

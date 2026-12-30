@@ -26,6 +26,12 @@ What the receiving machine does with the files is up to whoever starts the trans
 `reveal` them in the file browser, `open` a single file with its own program, or
 `nothing`.
 
+Where they end up is a `FileDestination`. There are two: `TemporaryPlace`, a new folder for
+every transfer, and `FolderPlace`, a folder that is there already. The purpose
+`remote-desktop` uses the first. `files` uses the second and names the `Folder` and what to
+do about `Conflicts` in its `FileTransferStart`: it is the way files come and go in the
+Files tab (`docs/file-browser.md`).
+
 ## Opening
 
 1. The server sends `FileTransferStart` with a random token (32 bytes, hex). It keeps
@@ -99,7 +105,9 @@ A client that was restarted no longer knows the transfer, and refuses it for goo
 - What is listed never adds up to more files, folders or bytes than was offered: the free
   space was checked for that.
 - It makes a folder of its own for every transfer, and only ever creates new files and
-  folders below it. Nothing is overwritten.
+  folders below it. Nothing is overwritten. `FolderPlace` moves them from there into the
+  folder they are for, once everything arrived: what was there is only touched then, and
+  not at all by a transfer that is cut off.
 - Names are taken apart and checked, one by one: no `..`, no absolute paths, no
   separators. What this system cannot have in a name is replaced, and two names that
   come out alike get a number.

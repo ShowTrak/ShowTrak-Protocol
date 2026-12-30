@@ -98,7 +98,10 @@ async function openSession(port, url = null) {
   ws.onmessage = (msg) => {
     const data = JSON.parse(typeof msg.data === 'string' ? msg.data : msg.data.toString());
     const entry = waiting.get(data.id);
-    if (!entry) return;
+    if (!entry) {
+      session.onEvent?.(data);
+      return;
+    }
     waiting.delete(data.id);
     clearTimeout(entry.timer);
     if (data.error) entry.reject(new Error(JSON.stringify(data.error)));
@@ -134,7 +137,9 @@ async function openSession(port, url = null) {
     windowsVirtualKeyCode: 16,
     nativeVirtualKeyCode: 16,
   });
-  return {
+  const session = {
+    /** What the page says by itself, once that was enabled: `{ method, params }`. */
+    onEvent: null,
     call,
     evaluate,
     /** Press and release one key: 'Tab', 'Enter', 'Escape' or a letter. */
@@ -154,6 +159,7 @@ async function openSession(port, url = null) {
       ws.close();
     },
   };
+  return session;
 }
 
 module.exports = { pageTarget, rendererEval, openSession };

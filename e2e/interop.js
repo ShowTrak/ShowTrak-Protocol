@@ -18,6 +18,7 @@ const { rendererEval } = require('./lib/cdp');
 const { checkEncryption } = require('./lib/encryption');
 const { checkTerminal } = require('./lib/terminal');
 const { checkElevation } = require('./lib/elevation');
+const { checkFilesTab } = require('./lib/files');
 const { checkRemoteDesktop } = require('./lib/remote-desktop');
 const { checkServices } = require('./lib/services');
 const { checkApplications } = require('./lib/applications');
@@ -301,6 +302,9 @@ async function main() {
 
     // --- Remote Desktop (Server 3.38.1+, Client 3.32.1+) ------------------------------
     await checkRemoteDesktop({ stack, checks, devtools, result });
+
+    // --- The Files tab (Server 3.38.1+, Client 3.32.1+) --------------------------------
+    await checkFilesTab({ stack, checks, devtools, clientDir: opts.client });
 
     // --- Nothing went wrong along the way ----------------------------------------
     const died = stack.launches

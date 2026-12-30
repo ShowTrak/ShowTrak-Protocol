@@ -98,7 +98,7 @@ const look = (viewer) =>
   viewer.evaluate(`(() => {
     const part = (name) => document.querySelector('.remote-desktop [data-rdf="' + name + '"]');
     const shown = (element) => !element.classList.contains('d-none');
-    const bar = part('name').closest('.remote-desktop-transfer');
+    const bar = part('name').closest('.transfer-bar');
     return {
       drop: shown(part('drop')) ? part('drop-text').textContent : null,
       card: shown(part('card'))
