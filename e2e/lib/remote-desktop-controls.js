@@ -50,12 +50,11 @@ async function checkMonitors(run) {
     state: await viewer.state(),
   });
   const state = await viewer.until((now) => now.live);
-  checks.add('it opens on View again', !!state && !state.inControl, state);
+  checks.add('it opens on View, as the one before it was', !!state && !state.inControl, state);
   if (!run.hasProgram()) U.log('no control on this client, so none of another monitor');
   else if (await run.takeControl()) {
     const landed = await run.clickLands(second, 0.3, 0.7);
     checks.add('a click lands on the monitor that is shown', landed.ok, landed);
-    await viewer.click('view');
   } else checks.add('control can be taken on the second monitor', false, await viewer.state());
   // By keyboard, as with any choice of one. The arrows go round.
   await viewer.evaluate(
@@ -68,6 +67,13 @@ async function checkMonitors(run) {
   }
   const back = await viewer.untilShows(first, 20000);
   checks.add('an arrow key goes back to the first', back !== null, await viewer.state());
+  if (!run.hasProgram()) return;
+  const kept = await viewer.until((now) => now.live && now.inControl, 10000);
+  checks.add('control is kept from one monitor to the next', !!kept, await viewer.state());
+  const landed = await run.clickLands(first, 0.3, 0.7);
+  checks.add('and goes to the one that is shown now', landed.ok, landed);
+  await viewer.click('view');
+  await viewer.until((now) => !now.inControl);
 }
 
 const hasOwnWindow = async (run) =>
@@ -95,6 +101,15 @@ async function checkIsland(run, own, controls) {
   checks.add('resting at the top edge brings them', !!there, await own.state());
   if (!there) return;
   await run.keep('own-window', own);
+  await own.pointAt(await own.middle('[data-rd="identify"]'));
+  const named = await own.until((now) => now.popover !== null, 3000);
+  checks.add('an icon under the mouse says what it is', named?.popover === 'Identify', named);
+  const title = await own.evaluate('document.title');
+  checks.add(
+    'the title of the window says whether it is in control',
+    title.endsWith(controls ? ' - Remote Control' : ' - View Only'),
+    title
+  );
   if (!controls) return;
   // Over at the client's screen the same place has something else on it.
   const note = await own.middle('[data-rd="note"]');

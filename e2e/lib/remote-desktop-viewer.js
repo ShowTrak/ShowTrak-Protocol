@@ -153,8 +153,8 @@ async function openViewer(devtools, { url = null, root }) {
           inControl: viewer.classList.contains('is-in-control'),
           status: text('status'),
           figures: text('figures'),
-          // An icon, named by its tooltip: "Quality: Auto (Medium)".
-          quality: viewer.querySelector('[data-rd="quality"]').title.replace('Quality: ', ''),
+          // An icon, and its name: "Quality: Auto (Medium)".
+          quality: viewer.querySelector('[data-rd="quality"]').ariaLabel.replace('Quality: ', ''),
           // The one line there is without a picture.
           overlay: shown('overlay') ? text('overlay-text') : null,
           canConnect: shown('overlay') && shown('reconnect') &&
@@ -164,7 +164,7 @@ async function openViewer(devtools, { url = null, root }) {
             number: Number(o.dataset.screen), label: o.getAttribute('aria-label'),
             text: o.textContent, chosen: o.getAttribute('aria-checked') === 'true',
           })),
-          // The number under the mouse, told more about.
+          // What the number or icon under the mouse is.
           popover: shown('popover') ? text('popover') : null,
           // The controls over the picture, where that has all the room.
           floating: viewer.classList.contains('is-floating'),
