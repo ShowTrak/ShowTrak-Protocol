@@ -47,8 +47,9 @@ named in `NotBinned`; the server asks its user again, and sends a second job wit
 
 Files copied or cut on one client and pasted on another are not a job but a transfer
 (`docs/file-transfer.md`). What was cut goes to the Recycle Bin or Trash of the client it
-came from, once all of it arrived. When anything is missing on the other side it all
-stays, and when it cannot go there it stays as well, and the server says so.
+came from, once all of it arrived. What cannot go there is deleted for good, without
+another question. When anything is missing on the other side it all stays, and when
+something cannot be deleted the server says so.
 
 ## The program
 
