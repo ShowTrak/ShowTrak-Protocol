@@ -14,7 +14,7 @@ opened over the client's main connection.
    byte, and nothing else. No WebSocket compression.
 3. The server answers 101, or 401 for a token it does not know and 400 for a
    connection that is not encrypted.
-4. The source sends `config`, then `state` (Windows), then a key frame. The first picture arrives within 20 seconds of connecting, or the session ends. `state` comes again whenever it changes; its `elevated` says that a program running as administrator is in front, which takes no input from a plain session.
+4. The source sends `config`, then `state` (Windows), then a key frame. The first picture arrives within 20 seconds of connecting (10 on macOS and Linux), or the session ends. `state` comes again whenever it changes; its `elevated` says that a program running as administrator is in front, which takes no input from a plain session.
 
 A client can be sent `RemoteDesktopOpen` for another monitor while the first is
 still opening: it sees Open A, Close A, Open B. A `Display.SessionID` that no
