@@ -843,8 +843,8 @@ export interface ShowTrakAPI {
   ): Promise<ResultTuple<FileTransferView>>;
   /** Stop a transfer at any point, or forget one that was only prepared. */
   CancelFileTransfer(TransferID: FileTransferID): Promise<unknown>;
-  /** The transfers with a client that are going on, or ended a moment ago. */
-  GetFileTransfers(UUID: string): Promise<FileTransferView[]>;
+  /** The transfers that are going on, or ended a moment ago. From then on this window is told. */
+  GetFileTransfers(): Promise<FileTransferView[]>;
   OnFileTransferChanged(callback: (transfer: FileTransferView) => void): Unsubscribe;
 
   // ---- Files of a client ------------------------------------------------------
@@ -875,8 +875,8 @@ export interface ShowTrakAPI {
   /** Copy, move or delete there. */
   StartFileJob(UUID: string, Wish: FileJobWish): Promise<ResultTuple<FileJobView>>;
   CancelFileJob(JobID: FileJobID): Promise<unknown>;
-  /** The jobs on a client that are going on, or ended a moment ago. */
-  GetFileJobs(UUID: string): Promise<FileJobView[]>;
+  /** The jobs that are going on, or ended a moment ago. From then on this window is told. */
+  GetFileJobs(): Promise<FileJobView[]>;
   OnFileJobChanged(callback: (job: FileJobView) => void): Unsubscribe;
   /** Paste into what has the focus, as the shortcut would. */
   PasteHere(): Promise<unknown>;
