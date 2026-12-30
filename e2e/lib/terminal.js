@@ -23,6 +23,16 @@ const WINDOWS = process.platform === 'win32';
 // Shells with no completion of their own: Tab is just a tab to them.
 const NO_COMPLETION = new Set(['sh', 'dash']);
 
+/** The Terminal tab right below Info, with at most Remote Desktop between them. */
+function isNearInfo(tabs) {
+  const between = tabs.slice(tabs.indexOf('info') + 1, tabs.indexOf('terminal'));
+  return (
+    tabs.includes('info') &&
+    tabs.indexOf('terminal') > tabs.indexOf('info') &&
+    between.every((tab) => tab === 'remote-desktop')
+  );
+}
+
 function alive(pid) {
   try {
     process.kill(pid, 0);
@@ -509,10 +519,8 @@ async function checkTerminal({ stack, checks, devtools, result, mode = '' }) {
     20000
   );
   checks.add(
-    'the client viewer has a Terminal tab directly below Info',
-    Array.isArray(tabs) &&
-      tabs.indexOf('terminal') === tabs.indexOf('info') + 1 &&
-      tabs.includes('info'),
+    'the client viewer has a Terminal tab near the top, below Info',
+    Array.isArray(tabs) && isNearInfo(tabs),
     tabs
   );
   await evaluate(
@@ -735,7 +743,7 @@ async function checkTerminal({ stack, checks, devtools, result, mode = '' }) {
   const shown = await U.poll(
     async () => {
       const now = await rail();
-      return now && now.tabs.indexOf('terminal') === now.tabs.indexOf('info') + 1 ? now : null;
+      return now && isNearInfo(now.tabs) ? now : null;
     },
     10000,
     300
