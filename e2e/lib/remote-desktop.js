@@ -24,7 +24,7 @@ const A = require('./apps');
 const { rendererEval } = require('./cdp');
 const V = require('./remote-desktop-viewer');
 const { checkWall } = require('./remote-desktop-wall');
-const { checkMonitors, checkOwnWindow } = require('./remote-desktop-controls');
+const { checkBar, checkMenu, checkMonitors, checkOwnWindow } = require('./remote-desktop-controls');
 const { checkFiles, checkSwitchedOff } = require('./file-transfer');
 
 // From these on both apps have it. A pre-release of the same version may or may
@@ -706,6 +706,7 @@ class RemoteDesktopChecks {
     if (offered.Control || this.hasProgram()) await this.checkControl();
     else checks.skip('remote desktop: control', "the Client's program for it is not built here");
     await this.checkQualities();
+    await checkBar(this);
     await checkMonitors(this);
     if (offered.Control) await checkFiles(this);
     await this.closeTab();
@@ -713,6 +714,7 @@ class RemoteDesktopChecks {
     checks.add('closing the viewer ends its session', !!released, await this.view());
     await this.noneRunning('and leaves nothing of it on the client');
 
+    await checkMenu(this);
     await checkOwnWindow(this);
     await checkWall(this);
     await this.noneRunning('after the last session nothing of it runs on the client');

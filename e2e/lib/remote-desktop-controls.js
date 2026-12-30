@@ -76,6 +76,82 @@ async function checkMonitors(run) {
   await viewer.until((now) => !now.inControl);
 }
 
+/** Where the floating controls are, and what is in them, from left to right. */
+const BAR = `(() => {
+  const [bar, place] = ['.remote-desktop-top', '.remote-desktop'].map((name) =>
+    document.querySelector('#SHOWTRAK_CLIENT_INFO ' + name).getBoundingClientRect()
+  );
+  return {
+    aside: Math.round(bar.left + bar.width / 2 - place.left - place.width / 2),
+    parts: ['view', 'control', 'keys', 'paste', 'screens', 'disconnect', 'figures', 'pin']
+      .map((name) => [name, document.querySelector('[data-rd="' + name + '"]').getBoundingClientRect()])
+      .filter(([, box]) => box.width)
+      .sort(([, one], [, other]) => one.left - other.left)
+      .map(([name]) => name).join(' '),
+  };
+})()`;
+
+/** The bar in the client's dialog: what is in it, where it is, and that it can be pinned. */
+async function checkBar(run) {
+  const { checks, viewer } = run;
+  const picture = await viewer.middle('[data-rd="frame"]');
+  const viewing = await viewer.evaluate(BAR);
+  checks.add(
+    'on View the bar has nothing for typing, is in the middle, and ends with the pin',
+    viewing.parts === 'view control screens disconnect figures pin' && Math.abs(viewing.aside) <= 1,
+    viewing
+  );
+  if (run.hasProgram() && (await run.takeControl())) {
+    const controlling = await viewer.evaluate(BAR);
+    checks.add(
+      'in control Send Keys and Paste as Text are beside the switch, and it is still in the middle',
+      controlling.parts === 'view control keys paste screens disconnect figures pin' &&
+        Math.abs(controlling.aside) <= 1,
+      controlling
+    );
+    await viewer.click('view');
+    await viewer.until((now) => !now.inControl);
+  }
+  await viewer.click('pin');
+  await viewer.pointAt(picture);
+  await U.sleep(3000);
+  const pinned = await viewer.state();
+  await viewer.click('pin');
+  await viewer.pointAt(picture);
+  const away = await viewer.until((now) => !now.island, 8000);
+  checks.add('pinned it stays, and goes again after that', pinned.island && !!away, pinned);
+  // As they were, for what comes next.
+  const top = await viewer.evaluate(
+    `document.querySelector('#SHOWTRAK_CLIENT_INFO .remote-desktop').getBoundingClientRect().top`
+  );
+  await viewer.pointAt({ x: picture.x, y: top + 1 });
+  await viewer.until((now) => now.island, 3000);
+}
+
+/** What a right click on the client offers, in the order of its tabs. */
+async function checkMenu(run) {
+  const titles = await run.evaluate(`(async () => {
+    const tile = document.querySelector('.SHOWTRAK_PC[data-uuid=' + JSON.stringify(${run.uuid}) + ']');
+    const { x, y } = tile.getBoundingClientRect();
+    tile.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x + 9, clientY: y + 9 })
+    );
+    const wanted = ['Remote Desktop', 'Live Terminal', 'Files'];
+    const found = () => [...document.querySelectorAll('#SHOWTRAK_CONTEXT_MENU *')]
+      .filter((each) => !each.children.length && wanted.includes(each.textContent.trim()))
+      .map((each) => each.textContent.trim());
+    for (let i = 0; i < 50 && found().length < 3; i += 1) await new Promise((r) => setTimeout(r, 50));
+    const said = found();
+    document.body.click();
+    return said;
+  })()`);
+  run.checks.add(
+    'a right click on the client offers Remote Desktop, Live Terminal and Files, in that order',
+    titles.join() === 'Remote Desktop,Live Terminal,Files',
+    titles
+  );
+}
+
 const hasOwnWindow = async (run) =>
   !!(await pageTarget(run.devtools, OWN_WINDOW).catch(() => null));
 
@@ -210,4 +286,4 @@ async function checkOwnWindow(run) {
   await run.noneRunning('and leaves nothing of it on the client either');
 }
 
-module.exports = { checkMonitors, checkOwnWindow };
+module.exports = { checkBar, checkMenu, checkMonitors, checkOwnWindow };

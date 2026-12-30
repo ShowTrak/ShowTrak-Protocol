@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const U = require('./util');
 const { openSession } = require('./cdp');
+const { checkForever, checkGrid, checkStars } = require('./files-more');
 
 const CTRL = 2;
 const KEYS = { Enter: 13, Backspace: 8, Delete: 46, F2: 113 };
@@ -229,10 +230,6 @@ async function checkDelete(tab, checks, show) {
   checks.add('and then it is gone', !fs.existsSync(path.join(show, 'Cue list.txt')), next);
 }
 
-/**
- * Open the client, close it, and open it again at the worst moment: the window itself is
- * gone, but what was behind it is still fading. Whether its Files tab then works.
- */
 /** With the client's window closed, what goes on is said in the corner of the main one. */
 async function checkCorner(tab, checks, show, stack) {
   const { page } = tab;
@@ -262,6 +259,10 @@ async function checkCorner(tab, checks, show, stack) {
   checks.add('and is closed there', !!(await until((now) => !now)), await card());
 }
 
+/**
+ * Open the client, close it, and open it again at the worst moment: the window itself is
+ * gone, but what was behind it is still fading. Whether its Files tab then works.
+ */
 async function openWhileClosing(page, uuid) {
   await page.evaluate(
     `(async () => {
@@ -346,6 +347,9 @@ async function checkFilesTab({ stack, checks, devtools, clientDir }) {
     await checkThere(tab, checks, show);
     await checkBetween(tab, checks, show, stack);
     await checkDelete(tab, checks, show);
+    await checkForever(tab, checks, show);
+    await checkStars(tab, checks, show);
+    await checkGrid(tab, checks, show);
     await checkCorner(tab, checks, show, stack);
   } finally {
     await page
