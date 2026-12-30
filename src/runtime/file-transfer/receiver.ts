@@ -13,7 +13,7 @@ import type {
 import { LocalFiles } from './files';
 import { FreeSpace, SpaceShortfall } from './disk';
 import { ExplainFileError, FileProblem, IsDiskFull } from './errors';
-import { TransferLink, TransferProtocolError } from './link';
+import { SayItIsOver, TransferLink, TransferProtocolError } from './link';
 import type { TransferHooks, TransferOutcome } from './link';
 import { LinkStaysInside, SentParts } from './names';
 import { DiskPace } from './pace';
@@ -55,6 +55,8 @@ export class FileReceiver {
   #Root: string | null = null;
   #Opening: Promise<string> | null = null;
   #Ended = false;
+  /** Why it came to nothing, for a sender that has not heard. */
+  #Failure: TransferOutcome | null = null;
   #Finishing: Promise<FileTransferResult> | null = null;
   readonly #Pace = new DiskPace();
 
@@ -102,8 +104,8 @@ export class FileReceiver {
 
   /** Receive over this connection, from where the one before was lost. */
   Attach(Socket: Duplex): void {
-    if (this.#Ended && !this.#Finishing) {
-      Socket.destroy();
+    if (this.#Failure) {
+      SayItIsOver(Socket, this.#Failure);
       return;
     }
     this.#Link?.Close();
@@ -140,7 +142,8 @@ export class FileReceiver {
     this.#Ended = true;
     this.#Link?.Close();
     this.#Link = null;
-    void this.#Remove().then(() => this.#End({ Ok: false, Code, Error }));
+    const Failure = (this.#Failure = { Ok: false as const, Code, Error });
+    void this.#Remove().then(() => this.#End(Failure));
   }
 
   async #Remove(): Promise<void> {

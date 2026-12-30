@@ -13,6 +13,7 @@ installed.
 | `companion/run.js`       | Released Companion modules and the new one against a live Server and Client: connection, variables, feedbacks, actions, executions, alerts, and that an API key never gets device-only pushes.                                                                    | Server + Client + modules |
 | `qlab/check.js`          | Every OSC message the QLab definition can send (all menu combinations, every Monitor action) is accepted by the Server's routes, action catalogue and argument rules. Static, no Electron.                                                                        | Server (built) + NDD file |
 | `remote-desktop-link.js` | Remote Desktop over a slow, lossy line: how soon the first picture is there, how far it is behind, what Auto settles on, and that the client stays online. By hand; see [Remote Desktop](#remote-desktop).                                                        | Linux, sudo               |
+| `file-transfer-link.js`  | Files dropped on a client's screen: how fast they travel, a cable that is pulled out half way, cancelling, and that the client stays online while they travel over a slow line. By hand; see [File transfers](#file-transfers).                                   | Linux, sudo               |
 | `perf/`                  | CPU, memory and traffic harnesses for Server (simulated clients) and Client. Run by hand on a Mac; see [perf/README.md](perf/README.md).                                                                                                                          | macOS                     |
 
 Each script exits 0 when every check passes, 1 when one fails and 2 when the run
@@ -130,6 +131,18 @@ no real interface is touched, and it is all removed at the end:
 ```sh
 xvfb-run -a node remote-desktop-link.js --server ../../ShowTrakServer \
   --client ../../ShowTrakClient --lines 1000/80/1,300/150/0   # kbit/s, ms, % lost
+```
+
+## File transfers
+
+Where both apps have it, the Remote Desktop checks also drop a folder on the client's
+screen, with everything in it that a file system can hold, and compare what arrives byte
+for byte. Speed, a cable that is pulled out and a slow line need the same virtual line as
+above, so that is done by hand:
+
+```sh
+xvfb-run -a node file-transfer-link.js --server ../../ShowTrakServer \
+  --client ../../ShowTrakClient --only speed,cut,slow,cancel --mb 1000
 ```
 
 ## Services

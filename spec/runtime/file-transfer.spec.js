@@ -84,7 +84,7 @@ async function transfer(t, Manifest, Place, { OnAttach, OnProgress, MaxAttempts 
     const [Near, Far] = await connect(t);
     Receiver.Attach(Far);
     Sender.Attach(Near);
-    OnAttach?.({ Near, Far, Attempt: Attempts, Sender, Receiver });
+    OnAttach?.({ Near, Far, Attempt: Attempts, Sender, Receiver, Again });
   };
   const Again = () => {
     Detached += 1;
@@ -433,6 +433,33 @@ for (const Who of ['Sender', 'Receiver']) {
     assert.deepEqual(fs.readdirSync(To), []);
   });
 }
+
+test('one end that did not hear that it is over is told on the next connection', async (t) => {
+  for (const Who of ['Sender', 'Receiver']) {
+    const From = tempDir(t);
+    const To = tempDir(t);
+    writeTree(From, { 'big.bin': crypto.randomBytes(9_000_000) });
+    const { Sent, Got, Attempts } = await transfer(
+      t,
+      await ScanSources([path.join(From, 'big.bin')]),
+      folderPlace(To),
+      {
+        OnAttach(Ends) {
+          if (Ends.Attempt > 1) return;
+          Ends[Who].Stop('refused', 'Not any more');
+          Ends.Near.destroy();
+          Ends.Far.destroy();
+          // The one that stopped does not come back by itself.
+          Ends.Again();
+        },
+      }
+    );
+    assert.equal(Attempts, 2);
+    assert.deepEqual(Sent, { Ok: false, Code: 'refused', Error: 'Not any more' });
+    assert.deepEqual(Got, Sent);
+    assert.deepEqual(fs.readdirSync(To), []);
+  }
+});
 
 test('a slow disk makes the network wait instead of filling the memory', async (t) => {
   const From = tempDir(t);

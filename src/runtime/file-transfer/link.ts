@@ -24,6 +24,8 @@ const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
 const PING_MS = 3_000;
 // The network gives no sign of a cable that was pulled out.
 const SILENT_MS = 12_000;
+/** What the other end gets to close a connection as well. */
+const CLOSE_MS = 5_000;
 
 export type TransferOutcome =
   | { Ok: true; Result: FileTransferResult }
@@ -146,18 +148,22 @@ export class TransferLink {
     this.#Socket.resume();
   }
 
-  /** Close it once what was said has gone out. */
+  /**
+   * Close it once what was said has gone out and the other end has closed it too.
+   * Closed at once, with something still coming in, a system may take back what was
+   * said last (Windows does), and the other end never knows that it is over.
+   */
   Close(): void {
     if (this.#Closed) return;
     this.#Finish();
-    const Give = setTimeout(() => this.#Socket.destroy(), 2_000);
+    const Socket = this.#Socket;
+    const Give = setTimeout(() => Socket.destroy(), CLOSE_MS);
     Give.unref();
+    Socket.once('close', () => clearTimeout(Give));
+    Socket.once('end', () => Socket.destroy());
     // Whatever still comes in is thrown away, or the other end could not finish writing.
-    this.#Socket.resume();
-    this.#Socket.end(() => {
-      clearTimeout(Give);
-      this.#Socket.destroy();
-    });
+    Socket.resume();
+    Socket.end();
   }
 
   #Finish(): void {
@@ -250,4 +256,22 @@ export class TransferLink {
     }
     return Used;
   }
+}
+
+const Ignore = () => undefined;
+
+/** A connection for a transfer that is over: the word of it had got lost. */
+export function SayItIsOver(Socket: Duplex, Outcome: TransferOutcome): void {
+  if (Outcome.Ok) {
+    Socket.destroy();
+    return;
+  }
+  const Link = new TransferLink(Socket, {
+    Message: Ignore,
+    Data: Ignore,
+    Broken: Ignore,
+    Lost: Ignore,
+  });
+  Link.Send({ type: 'stop', code: Outcome.Code, error: Outcome.Error });
+  Link.Close();
 }

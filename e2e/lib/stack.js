@@ -262,6 +262,14 @@ async function startStack({
       // The display is X11 whatever the desktop this was started from is, and it
       // lets this account in without the cookie of that one.
       for (const name of ['WAYLAND_DISPLAY', 'XDG_SESSION_TYPE', 'XAUTHORITY']) delete env[name];
+      // What the client opens for whoever sits at it would cover the screen that is
+      // looked at. It is written down instead.
+      stack.opened = path.join(work, 'opened.log');
+      const bin = path.join(work, 'bin');
+      fs.mkdirSync(bin, { recursive: true });
+      const opener = `#!/bin/sh\nrealpath "$1" >> '${stack.opened}'\n`;
+      fs.writeFileSync(path.join(bin, 'xdg-open'), opener, { mode: 0o755 });
+      env.PATH = `${bin}${path.delimiter}${env.PATH}`;
       U.log(`client has display ${env.DISPLAY} (${stack.clientDisplay.monitors} monitor(s))`);
     }
     stack.clientEnv = env;

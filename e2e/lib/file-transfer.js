@@ -180,6 +180,11 @@ async function checkFiles(run) {
     !there.incomplete && JSON.stringify(sent) === JSON.stringify(got),
     Object.keys({ ...sent, ...got }).filter((name) => sent[name] !== got[name])
   );
+  const shown = await U.poll(
+    () => fs.existsSync(stack.opened) && fs.readFileSync(stack.opened, 'utf8').trim(),
+    5000
+  );
+  checks.add('and shown there in the file browser', shown === there.path, [shown, there.path]);
   fs.rmSync(there.path, { recursive: true });
   const gone = await until(viewer, ({ bar }) => !bar, 9000);
   checks.add('the bar goes by itself', !!gone, await look(viewer));

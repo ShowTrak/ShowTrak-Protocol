@@ -6,7 +6,7 @@ import type {
   FileTransferMessage,
   FileTransferProblem,
 } from '@showtrak/protocol';
-import { DATA_HEADER_BYTES, TransferLink, TransferProtocolError } from './link';
+import { DATA_HEADER_BYTES, SayItIsOver, TransferLink, TransferProtocolError } from './link';
 import type { TransferHooks, TransferOutcome } from './link';
 import { PlanSlabs, SlabReader, type ReadSlab } from './reader';
 import { MAX_PROBLEMS, type FileManifest } from './scan';
@@ -31,7 +31,7 @@ export class FileSender {
   readonly #Hooks: TransferHooks;
   #Manifest: FileManifest | null = null;
   #Link: TransferLink | null = null;
-  #Ended = false;
+  #Outcome: TransferOutcome | null = null;
   /** Files that had changed since they were listed when their first byte was read. */
   readonly #Seen = new Map<number, number>();
 
@@ -48,8 +48,8 @@ export class FileSender {
 
   /** Send over this connection, from wherever the receiver has got to. */
   Attach(Socket: Duplex): void {
-    if (this.#Ended) {
-      Socket.destroy();
+    if (this.#Outcome) {
+      SayItIsOver(Socket, this.#Outcome);
       return;
     }
     this.#Link?.Close();
@@ -62,7 +62,7 @@ export class FileSender {
       Lost: () => {
         if (this.#Link !== Link) return;
         this.#Link = null;
-        if (!this.#Ended) this.#Hooks.OnDetached?.();
+        if (!this.#Outcome) this.#Hooks.OnDetached?.();
       },
     });
     this.#Link = Link;
@@ -78,14 +78,14 @@ export class FileSender {
 
   /** End it, and tell the other end. */
   Stop(Code: FileTransferFailure, Error: string): void {
-    if (this.#Ended) return;
+    if (this.#Outcome) return;
     this.#Link?.Send({ type: 'stop', code: Code, error: Error });
     this.#End({ Ok: false, Code, Error });
   }
 
   #End(Outcome: TransferOutcome): void {
-    if (this.#Ended) return;
-    this.#Ended = true;
+    if (this.#Outcome) return;
+    this.#Outcome = Outcome;
     this.#Link?.Close();
     this.#Link = null;
     this.#Hooks.OnEnd(Outcome);
