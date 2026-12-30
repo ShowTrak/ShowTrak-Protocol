@@ -228,6 +228,39 @@ async function checkDelete(tab, checks, show) {
   checks.add('and then it is gone', !fs.existsSync(path.join(show, 'Cue list.txt')), next);
 }
 
+/**
+ * Open the client, close it, and open it again at the worst moment: the window itself is
+ * gone, but what was behind it is still fading. Whether its Files tab then works.
+ */
+async function openWhileClosing(page, uuid) {
+  await page.evaluate(
+    `(async () => {
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      const until = async (test) => {
+        for (let i = 0; i < 200 && !test(); i += 1) await wait(20);
+      };
+      const modal = document.querySelector('#SHOWTRAK_CLIENT_INFO');
+      const isOpen = () => modal.classList.contains('show');
+      const open = async () => {
+        document.querySelector('.SHOWTRAK_PC[data-uuid=${JSON.stringify(uuid)}]')
+          .dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        await until(isOpen);
+        await wait(500);
+      };
+      // The checks before these may only just have closed it.
+      await wait(800);
+      await open();
+      bootstrap.Modal.getOrCreateInstance(modal).hide();
+      await until(() => modal.style.display === 'none');
+      await open();
+      document.querySelector('#CLIENT_INFO_NAV [data-client-info-tab-target="files"]').click();
+    })()`,
+    20000
+  );
+  const there = `!!document.querySelector('#SHOWTRAK_CLIENT_INFO.show .files')`;
+  return !!(await U.poll(() => page.evaluate(there), 3000, 100));
+}
+
 async function checkFilesTab({ stack, checks, devtools, clientDir }) {
   const page = await openSession(devtools);
   try {
@@ -235,22 +268,9 @@ async function checkFilesTab({ stack, checks, devtools, clientDir }) {
       checks.skip('files', `server ${stack.server.version} has no Files tab`);
       return;
     }
-    // The window may still be closing after the checks before these.
-    await U.poll(
-      () =>
-        page.evaluate(`(async () => {
-          const at = '#CLIENT_INFO_NAV [data-client-info-tab-target="files"]';
-          if (!document.querySelector('#SHOWTRAK_CLIENT_INFO.show')) {
-            document.querySelector('.SHOWTRAK_PC[data-uuid=${JSON.stringify(stack.uuid)}]')
-              .dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
-            await new Promise((done) => setTimeout(done, 900));
-          }
-          document.querySelector(at)?.click();
-          return !!document.querySelector('#SHOWTRAK_CLIENT_INFO.show .files');
-        })()`),
-      10000,
-      500
-    );
+    const opened = await openWhileClosing(page, stack.uuid);
+    checks.add('a client opened again while its window is closing has its Files tab', opened);
+    if (!opened) return;
     const tab = new FilesTab(page);
     if (!fs.existsSync(path.join(clientDir, 'dist', 'Modules', 'Files'))) {
       const said = await tab.until((now) => now.blocked);
@@ -262,7 +282,11 @@ async function checkFilesTab({ stack, checks, devtools, clientDir }) {
       return;
     }
     const first = await tab.until((now) => now.names.length || now.overlay || now.blocked);
-    checks.add('the Files tab starts in a folder of the client', !!first?.folder, first);
+    checks.add(
+      'the Files tab starts in a folder of the client',
+      !!first?.folder,
+      first ?? (await tab.look())
+    );
     if (!first?.folder) return;
     const show = fs.realpathSync(fs.mkdtempSync(path.join(stack.work, 'files-there-')));
     makeShow(show);
