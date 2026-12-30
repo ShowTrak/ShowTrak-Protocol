@@ -217,7 +217,10 @@ async function checkSwitchedOff(run) {
   const now = await look(viewer);
   checks.add(
     'files dropped then are not sent, and why is said',
-    said === 'File Management is disabled on this client.' && !now.card && !now.bar,
+    // The bar may still be about the folder that was sent before.
+    said === 'File Management is disabled on this client.' &&
+      !now.card &&
+      !/Not now/.test(now.bar?.name),
     { said, ...now }
   );
   await choose(true);
