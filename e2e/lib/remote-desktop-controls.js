@@ -126,6 +126,8 @@ async function checkBar(run) {
   );
   await viewer.pointAt({ x: picture.x, y: top + 1 });
   await viewer.until((now) => now.island, 3000);
+  // It slides in: until then nothing in it is where it will be.
+  await U.sleep(400);
 }
 
 /** What a right click on the client offers, in the order of its tabs. */
