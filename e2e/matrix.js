@@ -36,7 +36,13 @@ const version = (dir) =>
 
 const pairs = [{ label: 'new-server+new-client', server: opts.server, client: opts.client }];
 for (const c of list(opts.oldClient))
-  pairs.push({ label: `new-server+client-${version(c)}`, server: opts.server, client: c });
+  // One the new server does not support any more is updated to the new client.
+  pairs.push({
+    label: `new-server+client-${version(c)}`,
+    server: opts.server,
+    client: c,
+    updateTo: opts.client,
+  });
 for (const s of list(opts.oldServer))
   pairs.push({ label: `server-${version(s)}+new-client`, server: s, client: opts.client });
 
@@ -49,6 +55,7 @@ function runPair(pair, out) {
       '--client',
       pair.client,
     ];
+    if (pair.updateTo) args.push('--update-to', pair.updateTo);
     args.push('--label', pair.label, '--secs', String(opts.secs), '--out', out);
     const child = spawn(process.execPath, args, { stdio: 'inherit' });
     child.on('exit', (code) => resolve(code));

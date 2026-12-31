@@ -128,7 +128,11 @@ async function checkEncryption({ stack, checks, devtools, result, runScript }) {
       !!(trust && peer && fingerprintOf(trust.Certificate) === peer.fingerprint),
       { pinned: trust && fingerprintOf(trust.Certificate), served: peer && peer.fingerprint }
     );
-    const handoffFlap = A.scanLogs(stack.serverSandbox.dir, /Online updated to false/, 5);
+    // A client that was replaced by a newer one (./outdated) was offline for that.
+    const since = stack.steadySince || new Map();
+    const handoffFlap = A.logsSince(stack.serverSandbox.dir, since, Infinity)
+      .filter((line) => /Online updated to false/.test(line))
+      .slice(0, 5);
     checks.add(
       'switching to TLS did not show the client offline',
       handoffFlap.length === 0,

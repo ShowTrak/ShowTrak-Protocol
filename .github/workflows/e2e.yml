@@ -15,6 +15,9 @@ name: E2E
 # line: its newest beta/x.y.z branch, or main when none is in progress). A
 # release workflow passes "beta" for the other app when it is gating a
 # pre-release, so a Server beta is tested with the Client beta and the reverse.
+#
+# Client v3.28.2 stays in the list for good: it is one that the Server no longer
+# supports and still has to be able to update (docs/client-support.md).
 
 on:
   schedule:
@@ -36,7 +39,7 @@ on:
         default: latest
       old_client_refs:
         description: Older clients to pair with the new server (comma-separated; "latest" = newest release)
-        default: latest
+        default: latest,v3.28.2
       module_ref:
         description: companion-module-showtrak-server ref for the "new" module
         default: main
@@ -56,7 +59,7 @@ on:
         default: latest
       old_client_refs:
         type: string
-        default: latest
+        default: latest,v3.28.2
       module_ref:
         type: string
         default: main
@@ -79,7 +82,7 @@ env:
   SERVER_REF: ${{ inputs.server_ref || 'main' }}
   CLIENT_REF: ${{ inputs.client_ref || 'main' }}
   OLD_SERVER_REFS: ${{ inputs.old_server_refs || 'latest' }}
-  OLD_CLIENT_REFS: ${{ inputs.old_client_refs || 'latest' }}
+  OLD_CLIENT_REFS: ${{ inputs.old_client_refs || 'latest,v3.28.2' }}
   MODULE_REF: ${{ inputs.module_ref || 'main' }}
   OLD_MODULE_REFS: ${{ inputs.old_module_refs || 'v1.0.0,v1.1.0,v1.2.0' }}
   # Run output (sandboxes and app logs) for the failure artifact.

@@ -4,7 +4,9 @@ Checks that run **real built apps** against each other, across repos and across
 versions. Unit tests in each app prove that app on its own. These prove the pieces
 still work together, especially the rule that a new Server must keep working with
 the older Clients, SDK, Companion modules and QLab definitions people already have
-installed.
+installed. (For Clients that goes as far back as
+[docs/client-support.md](../docs/client-support.md) says. An older one only has to be
+updatable.)
 
 | Script                   | What it checks                                                                                                                                                                                                                                                    | Needs                     |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
@@ -81,6 +83,23 @@ On Linux the apps need a display: prefix the command with `xvfb-run -a`.
 Run output (sandboxes, app logs, `result.json`) goes to `e2e/work/`, or
 `$ST_E2E_WORK`. It is gitignored: it holds the machine's hostname, addresses and
 paths.
+
+## Outdated Clients
+
+With a Client older than the Server supports, `interop.js` checks what the Server does
+with one: it is amber and says so, nothing it reports is kept, no script reaches it, and
+it can still be told to update. With `--update-to <built client dir>` that Client then
+takes its place, with everything the old one kept, and all the other checks are run on
+it. `matrix.js` does that by itself.
+
+```sh
+node prepare.js --app client --ref v3.28.2 --dest /tmp/st/client-3.28.2
+node interop.js --server ../../ShowTrakServer --client /tmp/st/client-3.28.2 \
+  --update-to ../../ShowTrakClient
+```
+
+The download and the installer are not part of it: those need a packaged Client on
+Windows or macOS.
 
 ## Run as administrator
 

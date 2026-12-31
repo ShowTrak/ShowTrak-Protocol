@@ -23,6 +23,7 @@ const { checkBetweenClients } = require('./lib/files-between-clients');
 const { checkRemoteDesktop } = require('./lib/remote-desktop');
 const { checkServices } = require('./lib/services');
 const { checkApplications } = require('./lib/applications');
+const { minimumClientVersion, checkOutdated } = require('./lib/outdated');
 
 const opts = U.parseArgs(process.argv.slice(2), {
   server: null,
@@ -30,6 +31,9 @@ const opts = U.parseArgs(process.argv.slice(2), {
   label: 'interop',
   secs: 30,
   out: null,
+  // For a client older than the server supports: the built client that takes its
+  // place once the rest was checked, as an update would.
+  updateTo: '',
   // A packaged Client's executable to run instead of `electron <client dir>`.
   clientExe: '',
   // 'direct': start the client so that its administrator helper runs as this
@@ -46,7 +50,7 @@ const opts = U.parseArgs(process.argv.slice(2), {
 });
 if (!opts.server || !opts.client) {
   console.error(
-    'usage: node interop.js --server <dir> --client <dir> [--client-exe <packaged app>] [--elevation direct] [--work <dir>] [--label name] [--secs 30]'
+    'usage: node interop.js --server <dir> --client <dir> [--client-exe <packaged app>] [--elevation direct] [--update-to <newer client dir>] [--work <dir>] [--label name] [--secs 30]'
   );
   process.exit(2);
 }
@@ -87,6 +91,16 @@ async function main() {
     server: stack.server.version,
     client: stack.client.version,
     work,
+  };
+  const finish = () => {
+    result.checks = checks.list;
+    result.passed = checks.failed.length === 0;
+    fs.writeFileSync(path.join(work, 'result.json'), JSON.stringify(result, null, 2));
+    if (opts.out) fs.writeFileSync(opts.out, JSON.stringify(result, null, 2));
+    U.log(
+      `${opts.label}: ${checks.summary()} (server ${result.server}, client ${result.client}); details in ${work}`
+    );
+    return result.passed ? 0 : 1;
   };
   let sdk;
   try {
@@ -131,6 +145,16 @@ async function main() {
       reported: online.Version,
       expected: stack.client.version,
     });
+
+    // --- A client the server only updates (Server 3.38.1+) ------------------------
+    const minimum = minimumClientVersion(opts.server);
+    if (minimum && !U.atLeast(stack.client.version, minimum)) {
+      const updateTo = opts.updateTo ? path.resolve(String(opts.updateTo)) : '';
+      await checkOutdated({ stack, checks, devtools, result, command, minimum, updateTo });
+      // Everything else is for clients the server works with, this one included
+      // from now on, if it was updated.
+      if (!updateTo) return finish();
+    }
 
     // --- Telemetry reaches an /sdk subscriber ----------------------------------
     await U.sleep(Number(opts.secs) * 1000);
@@ -282,10 +306,10 @@ async function main() {
     });
 
     // --- Service monitoring ----------------------------------------------------------
-    await checkServices({ stack, checks, devtools, result, clientDir: opts.client });
+    await checkServices({ stack, checks, devtools, result, clientDir: stack.client.src });
 
     // --- Starting and stopping applications ------------------------------------------
-    await checkApplications({ stack, checks, devtools, clientDir: opts.client, work });
+    await checkApplications({ stack, checks, devtools, clientDir: stack.client.src, work });
 
     // --- Live Terminal (Server 3.38+, Client 3.32+) ---------------------------------
     await checkTerminal({ stack, checks, devtools, result, mode: opts.elevation });
@@ -305,8 +329,8 @@ async function main() {
     await checkRemoteDesktop({ stack, checks, devtools, result });
 
     // --- The Files tab (Server 3.38.1+, Client 3.32.1+) --------------------------------
-    await checkFilesTab({ stack, checks, devtools, clientDir: opts.client });
-    await checkBetweenClients({ stack, checks, devtools, clientDir: opts.client });
+    await checkFilesTab({ stack, checks, devtools, clientDir: stack.client.src });
+    await checkBetweenClients({ stack, checks, devtools, clientDir: stack.client.src });
 
     // --- Nothing went wrong along the way ----------------------------------------
     const died = stack.launches
@@ -333,14 +357,7 @@ async function main() {
     if (sdk) sdk.close();
     await stack.stop();
   }
-  result.checks = checks.list;
-  result.passed = checks.failed.length === 0;
-  fs.writeFileSync(path.join(work, 'result.json'), JSON.stringify(result, null, 2));
-  if (opts.out) fs.writeFileSync(opts.out, JSON.stringify(result, null, 2));
-  U.log(
-    `${opts.label}: ${checks.summary()} (server ${result.server}, client ${result.client}); details in ${work}`
-  );
-  return result.passed ? 0 : 1;
+  return finish();
 }
 
 main().then(

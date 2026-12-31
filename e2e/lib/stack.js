@@ -279,8 +279,8 @@ async function startStack({
     stack.clientEnv = env;
     const launchClient = (logName, args = []) =>
       A.launchApp({
-        appDir: client.dir,
-        exe: clientExe || undefined,
+        appDir: stack.client.dir,
+        exe: (stack.client === client && clientExe) || undefined,
         sandbox: cBox,
         args,
         logFile: path.join(cBox.dir, logName),
@@ -293,12 +293,22 @@ async function startStack({
       const second = launchClient('second-start.log');
       if (!(await U.poll(() => second.exited, 20000))) await A.killApp(second);
     };
-    stack.clientStartedAt = Date.now();
-    stack.clientLaunch = launchClient(
-      'client.log',
-      clientDevtools ? [`--remote-debugging-port=${clientDevtools}`] : []
-    );
-    launches.push(stack.clientLaunch);
+    const startClient = (logName) => {
+      stack.clientStartedAt = Date.now();
+      stack.clientLaunch = launchClient(
+        logName,
+        clientDevtools ? [`--remote-debugging-port=${clientDevtools}`] : []
+      );
+      launches.push(stack.clientLaunch);
+    };
+    // Another version in the place of the one that runs, with everything the first
+    // one kept: what an update does to a computer.
+    stack.replaceClient = async (dir) => {
+      await A.killApp(stack.clientLaunch);
+      stack.client = A.snapshotApp(dir, path.join(work, 'client-app-updated'));
+      startClient('client-updated.log');
+    };
+    startClient('client.log');
     return stack;
   } catch (err) {
     await stack.stop();
