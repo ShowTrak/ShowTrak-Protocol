@@ -767,6 +767,13 @@ export interface ClientView {
   USBCapabilities?: USBCapabilities | null;
   Degraded?: boolean;
   DegradedWarnings?: string[];
+  /**
+   * Runs a ShowTrak Client older than this server supports. While it is online
+   * it is Degraded with that as its only warning, nothing it reports is used,
+   * and all that can be done with it is to update it. Absent from a server that
+   * supports every client.
+   */
+  Outdated?: boolean;
   /** Online, but inside its start-up window with a critical application, USB
    *  device, display or audio endpoint still unaccounted for. The machine is booting, so the
    *  guard is held rather than reported as a fault: the tile reads "Starting

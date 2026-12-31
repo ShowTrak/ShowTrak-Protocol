@@ -568,6 +568,8 @@ export interface ShowTrakAPI {
 
   // ---- App update -------------------------------------------------------
   CheckForAppUpdates(): Promise<unknown>;
+  /** Download the update that is awaiting confirmation; refused while a criterion is unmet. */
+  DownloadAppUpdate(): Promise<unknown>;
   InstallAppUpdate(): Promise<unknown>;
   OnAppUpdateStatus(callback: (status: AppUpdateStatus) => void): Unsubscribe;
 

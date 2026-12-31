@@ -9,6 +9,7 @@ const { installFakeDom } = require('./helpers/fake-dom');
 // helpers/, with the modal markup both apps share (by id).
 const {
   APP_UPDATE_MODAL_ID,
+  BuildCriteriaHtml,
   CreateAppUpdates,
   ExtractReleaseNotes,
   FormatUpdateVersion,
@@ -27,7 +28,9 @@ const MARKUP = `
     <div id="APP_UPDATE_NOTES_WRAPPER" class="d-none">
       <span id="APP_UPDATE_NOTES_VERSION"></span><div id="APP_UPDATE_CHANGELOG"></div>
     </div>
+    <div id="APP_UPDATE_CRITERIA" class="d-none"></div>
     <button id="APP_UPDATE_CHECK_BTN"></button>
+    <button id="APP_UPDATE_DOWNLOAD_BTN" class="d-none"></button>
     <button id="APP_UPDATE_INSTALL_BTN" class="d-none"></button>
   </div>
   <div id="APP_UPDATE_FLOAT" class="d-none">
@@ -44,6 +47,7 @@ function setUp(t, App) {
   let Listener = null;
   const Api = {
     CheckForAppUpdates: async () => Log.push('CheckForAppUpdates'),
+    DownloadAppUpdate: async () => Log.push('DownloadAppUpdate'),
     InstallAppUpdate: async () => Log.push('InstallAppUpdate'),
     OnAppUpdateStatus(Callback) {
       Log.push('OnAppUpdateStatus');
@@ -62,6 +66,13 @@ function setUp(t, App) {
           ProductName: 'ShowTrak Server',
           IconStyle: 'outline',
           OpenButtonIds: ['SHOWTRAK_MODEL_CORE_CHECKUPDATES', 'SHOWTRAK_ABOUT_CHECK_UPDATES'],
+          CriterionActions: {
+            'minimum-client-version': {
+              Label: 'Update Manager',
+              Run: () => Log.push('Update Manager'),
+            },
+          },
+          OnUpdateFound: (Version) => Log.push(`found ${Version}`),
         }
       : {
           ...Common,
@@ -418,4 +429,102 @@ test('wiring twice leaves one handler per button', async (t) => {
   Page.Dom.$('#APP_UPDATE_INSTALL_BTN').trigger('click');
   await settle();
   assert.equal(Page.Log.filter((Entry) => Entry === 'InstallAppUpdate').length, 1);
+});
+
+// --- An update that is confirmed first (ShowTrak Server) ----------------------
+
+const OLD_CLIENTS = {
+  Id: 'minimum-client-version',
+  Label: 'Clients on 3.30 or newer',
+  Met: false,
+  Detail: 'Update first: Foyer PC (3.28.2)',
+};
+
+function waiting(criteria, info = { version: '3.39.0', releaseNotes: '- Something new' }) {
+  return { state: 'available', awaitingConfirmation: true, info, criteria };
+}
+
+test('an update to confirm shows its notes, its criteria and an Update button', (t) => {
+  const Page = setUp(t, 'Server');
+  Page.push(waiting([{ ...OLD_CLIENTS, Met: true, Detail: undefined }]));
+  assert.equal(Page.text('APP_UPDATE_STATUS'), 'Update available');
+  assert.equal(Page.text('APP_UPDATE_VERSION'), 'v3.39.0');
+  assert.equal(Page.hidden('APP_UPDATE_NOTES_WRAPPER'), false);
+  assert.match(Page.Dom.$('#APP_UPDATE_CHANGELOG').html(), /Something new/);
+  assert.equal(Page.hidden('APP_UPDATE_CRITERIA'), false);
+  assert.match(Page.Dom.$('#APP_UPDATE_CRITERIA').html(), /bi-check-square-fill/);
+  assert.equal(Page.hidden('APP_UPDATE_DOWNLOAD_BTN'), false);
+  assert.equal(Page.Dom.$('#APP_UPDATE_DOWNLOAD_BTN').prop('disabled'), false);
+  assert.equal(Page.hidden('APP_UPDATE_INSTALL_BTN'), true);
+  // Nothing is under way, so the floating progress bar stays away.
+  assert.equal(Page.hidden('APP_UPDATE_FLOAT'), true);
+});
+
+test('Update cannot be pressed until every criterion is ticked', (t) => {
+  const Page = setUp(t, 'Server');
+  Page.push(waiting([OLD_CLIENTS]));
+  assert.equal(Page.Dom.$('#APP_UPDATE_DOWNLOAD_BTN').prop('disabled'), true);
+  assert.match(Page.Dom.$('#APP_UPDATE_CRITERIA').html(), /bi-square"/);
+  assert.match(Page.Dom.$('#APP_UPDATE_CRITERIA').html(), /Foyer PC \(3\.28\.2\)/);
+  Page.push(waiting([{ ...OLD_CLIENTS, Met: true }]));
+  assert.equal(Page.Dom.$('#APP_UPDATE_DOWNLOAD_BTN').prop('disabled'), false);
+});
+
+test('Update asks main to download, once', async (t) => {
+  const Page = setUp(t, 'Server');
+  Page.push(waiting([]));
+  assert.equal(Page.hidden('APP_UPDATE_CRITERIA'), true, 'no criteria, no empty list');
+  Page.Dom.$('#APP_UPDATE_DOWNLOAD_BTN').trigger('click');
+  assert.equal(Page.Dom.$('#APP_UPDATE_DOWNLOAD_BTN').prop('disabled'), true);
+  await settle();
+  assert.equal(Page.Log.filter((Entry) => Entry === 'DownloadAppUpdate').length, 1);
+  Page.push({ state: 'downloading', percent: 3, info: { version: '3.39.0' } });
+  assert.equal(Page.hidden('APP_UPDATE_DOWNLOAD_BTN'), true);
+  assert.equal(Page.hidden('APP_UPDATE_CRITERIA'), true);
+});
+
+test('missing notes are said to be missing, not left out', (t) => {
+  const Page = setUp(t, 'Server');
+  Page.push(waiting([], { version: '3.39.0' }));
+  assert.equal(Page.hidden('APP_UPDATE_NOTES_WRAPPER'), false);
+  assert.match(Page.text('APP_UPDATE_CHANGELOG'), /could not be loaded/);
+});
+
+test('a criterion that is not met offers the app\u2019s button for it; a met one does not', () => {
+  const Actions = { 'minimum-client-version': { Label: 'Update Manager', Run() {} } };
+  assert.match(
+    BuildCriteriaHtml([OLD_CLIENTS], Actions),
+    /data-criterion="minimum-client-version"/
+  );
+  assert.doesNotMatch(BuildCriteriaHtml([OLD_CLIENTS]), /<button/);
+  assert.doesNotMatch(BuildCriteriaHtml([{ ...OLD_CLIENTS, Met: true }], Actions), /<button/);
+});
+
+test('names in a criterion are escaped', () => {
+  const Html = BuildCriteriaHtml([
+    { Id: 'x', Label: '<b>a</b>', Met: false, Detail: '<img src=x onerror=alert(1)>' },
+  ]);
+  assert.doesNotMatch(Html, /<b>|<img/);
+});
+
+test('a found update is announced once per version, and not while the modal is open', async (t) => {
+  const Page = setUp(t, 'Server');
+  const Found = () => Page.Log.filter((Entry) => String(Entry).startsWith('found'));
+  Page.push(waiting([]));
+  Page.push(waiting([OLD_CLIENTS]));
+  assert.deepEqual(Found(), ['found v3.39.0']);
+  await Page.Updates.OpenAppUpdateModal(false);
+  Page.push(waiting([], { version: '3.40.0' }));
+  assert.deepEqual(Found(), ['found v3.39.0']);
+});
+
+test('opening it without a check shows the update that is waiting', async (t) => {
+  const Page = setUp(t, 'Server');
+  Page.push(waiting([OLD_CLIENTS]));
+  await Page.Updates.OpenAppUpdateModal(false);
+  assert.equal(Page.text('APP_UPDATE_STATUS'), 'Update available');
+  assert.equal(Page.Log.includes('CheckForAppUpdates'), false);
+  // With one, it looks again: nothing is in flight.
+  await Page.Updates.OpenAppUpdateModal();
+  assert.equal(Page.Log.includes('CheckForAppUpdates'), true);
 });

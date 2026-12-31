@@ -912,6 +912,7 @@ test(
  * GitHub in the given state. `Tag: 'here'` or `'elsewhere'` puts the version's
  * tag on this commit or on another one. `Says` is what the checked-out
  * package.json says instead, for a version that needs no history of its own.
+ * `Requirements` is the text of its update-requirements.json, if it has one.
  */
 function Preflight(
   t,
@@ -924,10 +925,14 @@ function Preflight(
     Github = {},
     Pinned = false,
     Extra = {},
+    Requirements = null,
   } = {}
 ) {
   const Dir = TempDir(t);
   const Head = AppRepo(Dir, Version, { Pinned });
+  if (Requirements !== null) {
+    fs.writeFileSync(path.join(Dir, 'update-requirements.json'), Requirements);
+  }
   if (Says) {
     const File = path.join(Dir, 'package.json');
     const Package = JSON.parse(fs.readFileSync(File, 'utf8'));
@@ -1388,6 +1393,92 @@ test('the manifest step stops when it is not told the product name', { skip: CAN
   assert.equal(Run.Text, null);
 });
 
+// --- which Clients a Server supports ------------------------------------------------
+
+/** The Client's releases as GitHub lists them: 'v3.31.0' or, a pre-release, 'v3.32.0-beta01'. */
+const ClientReleases = (...Tags) =>
+  Tags.map((Tag) => ({ tag_name: Tag, draft: false, prerelease: Tag.includes('-') }));
+const CLIENTS = ClientReleases(
+  'v3.33.0-beta01',
+  'v3.32.1',
+  'v3.32.0',
+  'v3.31.0',
+  'v3.31.0-beta.3',
+  'v3.30.0',
+  'v3.29.1',
+  'v3.9.0'
+);
+const Minimum = (Version) => JSON.stringify({ minimumClientVersion: Version });
+
+/** A preflight of a Server that says which Clients it supports. */
+function ServerSupporting(t, Requirements, { Version = '1.2.0', ...Rest } = {}) {
+  return Preflight(t, {
+    Version,
+    Requirements,
+    Github: { clientReleases: CLIENTS },
+    ...Rest,
+  });
+}
+
+test(
+  'a Server supports the newest three minor versions of the Client, no older ones',
+  { skip: CANNOT_RUN },
+  (t) => {
+    const Right = ServerSupporting(t, Minimum('3.30.0'));
+    assert.equal(Right.status, 0, Right.output);
+    assert.match(
+      Right.output,
+      /Supports Clients from 3\.30\.0 \(published: 3\.32\.0, 3\.31\.0, 3\.30\.0\)/
+    );
+
+    const Old = ServerSupporting(t, Minimum('3.29.0'));
+    assert.equal(Old.status, 1, Old.output);
+    assert.match(Old.output, /^::error::.*Raise minimumClientVersion to 3\.30\.0 /m);
+    // Compared as numbers: 3.9 is older than 3.30.
+    assert.equal(ServerSupporting(t, Minimum('3.9.0')).status, 1);
+  }
+);
+
+test(
+  'a pre-release Server counts the pre-releases of the Client, a stable one does not',
+  { skip: CANNOT_RUN },
+  (t) => {
+    const Beta = ServerSupporting(t, Minimum('3.30.0'), { Version: '1.2.0-beta.2' });
+    assert.equal(Beta.status, 1, Beta.output);
+    assert.match(Beta.output, /Raise minimumClientVersion to 3\.31\.0 /);
+    assert.equal(ServerSupporting(t, Minimum('3.31.0'), { Version: '1.2.0-beta.2' }).status, 0);
+  }
+);
+
+test('a Server cannot need a Client that is not out yet', { skip: CANNOT_RUN }, (t) => {
+  const Run = ServerSupporting(t, Minimum('3.33.0'));
+  assert.equal(Run.status, 1, Run.output);
+  assert.match(Run.output, /the newest published one is 3\.32: /);
+});
+
+test('a minimum that does not say a minor version is refused', { skip: CANNOT_RUN }, (t) => {
+  for (const Text of [Minimum('3.30'), Minimum('3.30.2'), Minimum('v3.30.0'), '{}', 'not json']) {
+    const Run = ServerSupporting(t, Text);
+    assert.equal(Run.status, 1, `${Text}: ${Run.output}`);
+    assert.match(Run.output, /::error::update-requirements\.json has to name the oldest Client/);
+  }
+});
+
+test('Client releases that cannot be read stop the release', { skip: CANNOT_RUN }, (t) => {
+  const None = ServerSupporting(t, Minimum('3.30.0'), { Github: { clientReleases: [] } });
+  assert.equal(None.status, 1, None.output);
+  assert.match(None.output, /No published ShowTrak Client release was found/);
+});
+
+test('an app that supports no Clients of its own is asked nothing', { skip: CANNOT_RUN }, (t) => {
+  // A Server from before the rule has no file; the file means nothing elsewhere.
+  for (const Options of [{ Requirements: null }, { Part: 'none' }, { Part: 'client' }]) {
+    const Run = ServerSupporting(t, Minimum('3.1.0'), Options);
+    assert.equal(Run.status, 0, Run.output);
+    assert.ok(!Run.Gh.calls().some((Call) => Call.includes('ShowTrakClient')));
+  }
+});
+
 // --- the release job, run -----------------------------------------------------------
 
 /** What `npm run make` leaves on the four runners, as the release job downloads it. */
@@ -1526,6 +1617,7 @@ test(
         Log.map((Step) => Step.Name),
         [
           'Generate macOS updater manifest',
+          'Add what the update needs',
           'Build release notes',
           'Create or update draft release',
           'Upload release assets',
@@ -1565,6 +1657,32 @@ test(
       assert.deepEqual(Tag, { name: 'v1.2.0-beta.2', sha: Trial.Head });
       assert.deepEqual(Changed, []);
     }
+  }
+);
+
+test(
+  'what the update needs is published with it, as it is in the repository',
+  { skip: CANNOT_RELEASE },
+  (t) => {
+    const Trial = ReleaseJob(t);
+    const Text = '{ "minimumClientVersion": "3.30.0" }\n';
+    fs.writeFileSync(path.join(Trial.Dir, 'update-requirements.json'), Text);
+    Passed(Trial.Run());
+    const Asset = Trial.Gh.state().release.assets.find(
+      ({ name: Name }) => Name === 'update-requirements.json'
+    );
+    assert.equal(fs.readFileSync(path.resolve(Trial.Dir, Asset.from), 'utf8'), Text);
+  }
+);
+
+test(
+  'a requirements file that is not JSON stops the release before it is drafted',
+  { skip: CANNOT_RELEASE },
+  (t) => {
+    const Trial = ReleaseJob(t);
+    fs.writeFileSync(path.join(Trial.Dir, 'update-requirements.json'), 'not json');
+    assert.notEqual(Trial.Run().at(-1).status, 0);
+    assert.deepEqual(Commands(Trial.Gh), []);
   }
 );
 

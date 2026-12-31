@@ -240,6 +240,9 @@ if (group === 'api') {
     const found = [...new Set(names)].filter((name) => name.startsWith(match[1]));
     done(JSON.stringify(found.map((name) => ({ ref: 'refs/tags/' + name }))));
   }
+  if (route === 'repos/ShowTrak/ShowTrakClient/releases?per_page=100') {
+    done(JSON.stringify(state.clientReleases || []));
+  }
   if ((match = /^repos\/[^/]+\/[^/]+\/releases\/tags\/(.+)$/.exec(route))) {
     // Only a published release is found by its tag: a draft is not visible here.
     const release = state.release;
@@ -371,7 +374,8 @@ function fakeBinDir() {
  * @param {string} dir a scratch folder of the caller's, for the stand-in's state
  * @param {object} [initial] the state to start from: `release` (tag, draft,
  *   prerelease, target, title, notes, assets), `tag` ({ name, sha }),
- *   `immutable`, `pinStatus`, `failNext` (the next so many calls fail)
+ *   `immutable`, `pinStatus`, `failNext` (the next so many calls fail),
+ *   `clientReleases` (the published releases of ShowTrak Client)
  */
 function fakeGh(dir, initial = {}) {
   const bin = fakeBinDir();

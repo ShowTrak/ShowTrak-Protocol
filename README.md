@@ -315,8 +315,10 @@ the map **and** implement it on both sides in the same change; a listener with n
 emitter (or vice versa) is exactly the drift this repo exists to prevent.
 
 Describe the wire as it really is, including what older releases send. A new
-Server must keep working with older Clients and SDKs, and a new Client is still
-adopted by older Servers, so a field an older release omits is optional and says
+Server must keep working with older SDKs and with the Clients it supports (the
+newest minor version and the two before it, see
+[docs/client-support.md](docs/client-support.md)), and must stay able to update
+every Client older than those. A new Client is still adopted by older Servers, so a field an older release omits is optional and says
 which release added it (see `ScriptCatalogWireEntry`). Never tidy a type in a way
 that would let an app drop its compatibility handling.
 

@@ -3,8 +3,8 @@
 //
 // Compiled JavaScript like @showtrak/protocol/runtime, for code that needs
 // Electron (its `app`, `shell`, `autoUpdater`, or a BrowserWindow) or exists
-// only for an Electron app's main process: the self-updater and its Squirrel
-// helpers, Squirrel's install and update runs, show file associations, the
+// only for an Electron app's main process: the self-updater, its confirmation
+// step and its Squirrel helpers, Squirrel's install and update runs, show file associations, the
 // per-window guards and zoom shortcuts, the first-paint signal, development
 // reload and the renderer push bus.
 //
@@ -19,6 +19,7 @@
 // 'electron'). Heavy dependencies are required lazily: electron-updater on a
 // packaged build's first update check.
 export * from './app-updater';
+export * from './update-confirmation';
 export * from './squirrel-releases';
 export * from './squirrel-startup';
 export * from './file-associations';

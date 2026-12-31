@@ -323,6 +323,11 @@ function createJQuery(Dom, Document) {
       for (const El of this.elements) El.setAttribute(Name, Value);
       return this;
     }
+    prop(Name, Value) {
+      if (Value === undefined) return this.elements[0] ? !!this.elements[0][Name] : undefined;
+      for (const El of this.elements) El[Name] = Value;
+      return this;
+    }
     css(Name, Value) {
       if (Value === undefined) return this.elements[0]?.style[Name];
       for (const El of this.elements) El.style[Name] = Value;

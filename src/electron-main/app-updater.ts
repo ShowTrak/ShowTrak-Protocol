@@ -12,6 +12,11 @@
 // the window provider handed to Register(); the renderer drives the flow
 // through the 'AppUpdate:Check' and 'AppUpdate:Install' invoke channels.
 //
+// An update a check finds is downloaded straight away, unless the app passes
+// `Confirm` (ShowTrak Server): then the check stops at what is new and what the
+// update needs, and 'AppUpdate:Download' is what starts the download (see
+// ./update-confirmation).
+//
 // electron-updater is required lazily, on a packaged build's first check: it
 // costs ~25 ms to load, and unpackaged and Squirrel builds never use it. The
 // apps' main bundles keep it external (scripts/build-main.js).
@@ -26,13 +31,21 @@ import { spawnSync } from 'child_process';
 import type { AppUpdateInfo, AppUpdateStatus } from '@showtrak/protocol';
 import { IsRecord } from '../common/guards';
 import type { AppLoggerLike } from '../runtime/logging';
-import { NormalizeUpdateChannel, ResolveChannelRelease } from '../runtime/update-channel';
+import {
+  CompareVersions,
+  NormalizeUpdateChannel,
+  ReleaseDownloadBase,
+  ResolveChannelRelease,
+} from '../runtime/update-channel';
 import type { UpdateChannel } from '../runtime/update-channel';
 import {
   newestSquirrelPackages,
   parseSquirrelReleases,
   readSquirrelDownloadPercent,
 } from './squirrel-releases';
+import type { SquirrelPackage } from './squirrel-releases';
+import { CreateUpdateConfirmation, HttpStatusError } from './update-confirmation';
+import type { UpdateConfirmation, UpdateConfirmationOptions } from './update-confirmation';
 
 /** Who the app is, for the updater: where its releases live and what it calls itself. */
 export interface AppUpdaterOptions {
@@ -50,14 +63,23 @@ export interface AppUpdaterOptions {
   TempConfigName: string;
   /** The app's `CreateLogger('AppUpdater')`. */
   Logger: AppLoggerLike;
+  /**
+   * Ask before an update is downloaded, and say what it needs first. Left out
+   * (ShowTrak Timers, ShowTrak Flow), an update downloads as soon as it is found.
+   */
+  Confirm?: UpdateConfirmationOptions;
 }
 
 /**
- * The invoke registrar Register() wires the two channels on: the app's RPC
- * object, of which only `handle` is used.
+ * The invoke registrar Register() wires the channels on: the app's RPC object,
+ * of which only `handle` is used. 'AppUpdate:Download' is only wired for an app
+ * that confirms its updates.
  */
 export interface AppUpdateRegistrar {
-  handle(channel: 'AppUpdate:Check' | 'AppUpdate:Install', fn: () => Promise<void>): unknown;
+  handle(
+    channel: 'AppUpdate:Check' | 'AppUpdate:Download' | 'AppUpdate:Install',
+    fn: () => Promise<void>
+  ): unknown;
 }
 
 /** The window status is pushed to: a BrowserWindow, of which only this is used. */
@@ -73,8 +95,9 @@ export interface AppUpdaterRegisterOptions {
 
 export interface AppUpdaterManager {
   /**
-   * Wire 'AppUpdate:Check' and 'AppUpdate:Install', and the window status goes
-   * to. electron-updater is not loaded here (see the file comment).
+   * Wire 'AppUpdate:Check' and 'AppUpdate:Install' (and 'AppUpdate:Download' for
+   * an app that confirms its updates), and the window status goes to.
+   * electron-updater is not loaded here (see the file comment).
    */
   Register(RPC: AppUpdateRegistrar, options?: AppUpdaterRegisterOptions): void;
   /**
@@ -94,11 +117,20 @@ export interface AppUpdaterManager {
   /**
    * The SYSTEM_AUTO_UPDATE_ENABLED setting. While enabled, a packaged build
    * checks in the background a minute after it is turned on and then every
-   * four hours; whatever it downloads is installed on the next restart. It
-   * never restarts the app itself: that is always the operator's call,
-   * mid-show. Unpackaged runs and Linux packages never check automatically.
+   * four hours; whatever it downloads is installed on the next restart. (An app
+   * that confirms its updates only checks: see `Confirm`.) It never restarts
+   * the app itself: that is always the operator's call, mid-show. Unpackaged
+   * runs and Linux packages never check automatically.
    */
   SetAutomaticUpdates(Enabled: boolean): void;
+  /**
+   * What an update needs may have changed (a client was updated): look again,
+   * and update the rows if it has. Does nothing unless an update is waiting to
+   * be confirmed.
+   */
+  RefreshCriteria(): void;
+  /** Whether an update is waiting to be confirmed, for a caller of RefreshCriteria. */
+  IsAwaitingConfirmation(): boolean;
   /** The SYSTEM_UPDATE_CHANNEL setting; applies from the next check. */
   SetUpdateChannel(Value: unknown): void;
 }
@@ -235,7 +267,7 @@ function isSquirrelWindows(): boolean {
  * the returned object is what the app exports as its updater Manager.
  */
 export function CreateAppUpdater(Options: AppUpdaterOptions): AppUpdaterManager {
-  const { Owner, Repo, UserAgent, TempConfigName, Logger } = Options;
+  const { Owner, Repo, UserAgent, TempConfigName, Logger, Confirm } = Options;
   const SQUIRREL_FEED_URL = `https://github.com/${Owner}/${Repo}/releases/latest/download/`;
   const GITHUB_RELEASE_BY_TAG_API = `https://api.github.com/repos/${Owner}/${Repo}/releases/tags/`;
 
@@ -254,7 +286,7 @@ export function CreateAppUpdater(Options: AppUpdaterOptions): AppUpdaterManager 
   // fetches and progress polls from an earlier cycle stop reporting.
   let squirrelSession = 0;
   let squirrelProgressTimer: NodeJS.Timeout | null = null;
-  let squirrelReleaseInfo: { version?: string; releaseNotes?: string } | null = null;
+  let squirrelReleaseInfo: AppUpdateInfo | null = null;
   let automaticUpdatesEnabled = false;
   // Stable keeps the original behaviour (the GitHub "latest" release). Beta
   // resolves the newest release of any kind (see ../runtime/update-channel) and
@@ -274,6 +306,15 @@ export function CreateAppUpdater(Options: AppUpdaterOptions): AppUpdaterManager 
   // Set while an install is under way, so a second click does not start another.
   let installInFlight = false;
   let beforeQuitForUpdate: () => void | Promise<void> = () => undefined;
+  // Bumped by every check, and when one times out, so what a check that has been
+  // overtaken finds out late is dropped (updates that are confirmed only).
+  let checkSession = 0;
+  // The release a Squirrel check found, waiting to be confirmed: where to
+  // download it from, and its packages to measure the download against.
+  let squirrelOffer: { FeedURL: string; Packages: SquirrelPackage[] } | null = null;
+  // Set once a confirmed update has been handed to Squirrel, whose own events
+  // then report on the download rather than on a check.
+  let squirrelConfirmed = false;
 
   const githubHeaders = () => ({
     Accept: 'application/vnd.github+json',
@@ -290,7 +331,7 @@ export function CreateAppUpdater(Options: AppUpdaterOptions): AppUpdaterManager 
       headers,
       signal: AbortSignal.timeout(SQUIRREL_META_TIMEOUT_MS),
     });
-    if (!res.ok) throw new Error(`GET ${url} failed with status ${res.status}`);
+    if (!res.ok) throw new HttpStatusError(url, res.status);
     return res.text();
   }
 
@@ -329,6 +370,7 @@ export function CreateAppUpdater(Options: AppUpdaterOptions): AppUpdaterManager 
     Logger.log(`Update check watchdog started (${timeoutMs}ms)`);
     checkWatchdogTimer = setTimeout(() => {
       checkWatchdogTimer = null;
+      checkSession++;
       Logger.error('Update check watchdog timed out');
       sendAppUpdateStatus({
         state: 'error',
@@ -338,8 +380,37 @@ export function CreateAppUpdater(Options: AppUpdaterOptions): AppUpdaterManager 
     }, timeoutMs);
   }
 
+  const confirmation = Confirm
+    ? CreateUpdateConfirmation(Confirm, {
+        Owner,
+        Repo,
+        Logger,
+        FetchText: fetchText,
+        GithubHeaders: githubHeaders,
+        Send: (Status) => sendAppUpdateStatus(Status),
+      })
+    : null;
+
+  // A check found an update: look up its notes and what it needs, and show it.
+  // The lookups get a full watchdog period of their own.
+  async function offerUpdate(Info: AppUpdateInfo, Tag: string): Promise<void> {
+    if (!confirmation) return;
+    const session = checkSession;
+    startCheckWatchdog();
+    try {
+      await confirmation.Offer(Info, Tag, () => session === checkSession);
+    } catch (e) {
+      Logger.error('Failed to show the update:', e);
+      sendAppUpdateStatus({ state: 'error', error: toErrorMessage(e) });
+    }
+  }
+
   function runSimulatedCheck(versionLabel: string): void {
     sendAppUpdateStatus({ state: 'checking', simulated: true });
+    if (confirmation) {
+      setTimeout(() => confirmation.OfferSimulated({ version: versionLabel }), 600);
+      return;
+    }
     setTimeout(
       () =>
         sendAppUpdateStatus({
@@ -349,16 +420,16 @@ export function CreateAppUpdater(Options: AppUpdaterOptions): AppUpdaterManager 
         }),
       600
     );
+    runSimulatedDownload({ version: versionLabel });
+  }
+
+  function runSimulatedDownload(info: AppUpdateInfo): void {
     let pct = 0;
     const timer = setInterval(() => {
       pct += 14;
       if (pct >= 100) {
         clearInterval(timer);
-        sendAppUpdateStatus({
-          state: 'downloaded',
-          info: { version: versionLabel },
-          simulated: true,
-        });
+        sendAppUpdateStatus({ state: 'downloaded', info, simulated: true });
       } else {
         sendAppUpdateStatus({ state: 'downloading', percent: pct, simulated: true });
       }
@@ -371,6 +442,8 @@ export function CreateAppUpdater(Options: AppUpdaterOptions): AppUpdaterManager 
   }
 
   function isUpdateInProgress(): boolean {
+    // Waiting for the operator: nothing is running, so a new check may.
+    if (lastStatus && lastStatus.awaitingConfirmation) return false;
     const state = lastStatus && lastStatus.state;
     return (
       state === 'checking' ||
@@ -393,6 +466,7 @@ export function CreateAppUpdater(Options: AppUpdaterOptions): AppUpdaterManager 
 
   function sendAppUpdateStatus(payload: AppUpdateStatus): void {
     const state = payload && payload.state;
+    if (confirmation && state !== 'available') confirmation.Clear();
     if (state === 'checking') {
       activeInfo = null;
     } else if (state === 'available' && payload.info) {
@@ -528,7 +602,11 @@ export function CreateAppUpdater(Options: AppUpdaterOptions): AppUpdaterManager 
 
     squirrelReleaseInfo = { version, releaseNotes };
     sendAppUpdateStatus({ state: 'available', info: squirrelReleaseInfo });
+    pollSquirrelDownload(session, packages);
+  }
 
+  // Report how far Squirrel is with the packages it is writing to disk.
+  function pollSquirrelDownload(session: number, packages: SquirrelPackage[]): void {
     const rootDir = getSquirrelRootDir();
     if (!rootDir) return;
     let lastPct = -1;
@@ -547,14 +625,28 @@ export function CreateAppUpdater(Options: AppUpdaterOptions): AppUpdaterManager 
     if (squirrelUpdaterInitialized) return;
     squirrelUpdaterInitialized = true;
     try {
-      SquirrelUpdater.on('checking-for-update', () => sendAppUpdateStatus({ state: 'checking' }));
+      SquirrelUpdater.on('checking-for-update', () => {
+        if (!squirrelConfirmed) sendAppUpdateStatus({ state: 'checking' });
+      });
       SquirrelUpdater.on('update-available', () => {
+        // A confirmed update has been announced, and its download is followed.
+        if (squirrelConfirmed) return;
         sendAppUpdateStatus({ state: 'available' });
         void trackSquirrelDownload(squirrelSession);
       });
       SquirrelUpdater.on('update-not-available', () => {
         endSquirrelTracking();
-        sendAppUpdateStatus({ state: 'none' });
+        // Squirrel goes by the versions it has installed, not by the one that is
+        // running, so it can already have the one that was just confirmed.
+        sendAppUpdateStatus(
+          squirrelConfirmed
+            ? {
+                state: 'error',
+                error: 'This version is already installed. Restart the app to use it.',
+                info: { reason: 'already_installed' },
+              }
+            : { state: 'none' }
+        );
       });
       SquirrelUpdater.on(
         'update-downloaded',
@@ -570,6 +662,92 @@ export function CreateAppUpdater(Options: AppUpdaterOptions): AppUpdaterManager 
       });
     } catch {
       /* intentional: the Squirrel updater is unavailable in dev/unpackaged runs; wiring it is best-effort */
+    }
+  }
+
+  function setSquirrelFeed(url: string): void {
+    // Try both object and string forms for compatibility
+    try {
+      SquirrelUpdater.setFeedURL({ url });
+    } catch {
+      // The string form older Electron releases took, which Electron still
+      // accepts at runtime but its typings no longer describe.
+      const LegacyUpdater: { setFeedURL(Feed: string | FeedURLOptions): void } = SquirrelUpdater;
+      LegacyUpdater.setFeedURL(url);
+    }
+  }
+
+  // Squirrel cannot check without downloading what it finds, so for an update
+  // that is to be confirmed first the check is made here, against the same
+  // manifest: Squirrel itself is only started once Update has been pressed. It
+  // is then sent to that very release (not to "latest", which may have moved on
+  // since), so what is installed is what was reviewed.
+  async function checkSquirrelForConfirmation(): Promise<void> {
+    let Manifest: string;
+    try {
+      Manifest = await fetchText(`${activeSquirrelFeed}RELEASES`);
+    } catch (e) {
+      Logger.error('Failed to read the Squirrel RELEASES manifest:', e);
+      throw new Error(
+        'Could not reach the update server. Check the internet connection and try again.',
+        { cause: e }
+      );
+    }
+    const Packages = newestSquirrelPackages(parseSquirrelReleases(Manifest));
+    const PackageVersion = Packages[0]?.version;
+    if (!PackageVersion) throw new Error('The update server lists no version to install.');
+    const Tag = activeSquirrelTag || `v${PackageVersion}`;
+    const version = Tag.replace(/^v/i, '');
+    if (CompareVersions(version, app.getVersion()) <= 0) {
+      sendAppUpdateStatus({ state: 'none', info: { version } });
+      return;
+    }
+    squirrelOffer = { FeedURL: ReleaseDownloadBase(Owner, Repo, Tag), Packages };
+    await offerUpdate({ version }, Tag);
+  }
+
+  async function handleDownload(): Promise<void> {
+    Logger.log('AppUpdate:Download invoked');
+    let Confirmed: ReturnType<UpdateConfirmation['Take']> = null;
+    try {
+      if (confirmation) Confirmed = confirmation.Take();
+    } catch (e) {
+      Logger.error('Failed to look at what the update needs:', e);
+    }
+    if (!Confirmed) {
+      // Nothing to start, or not yet: show where things stand.
+      if (lastStatus) forwardToRenderer(lastStatus);
+      return;
+    }
+    const { Info, Simulated } = Confirmed;
+    Logger.log(`Update to ${Info.version || 'the new version'} confirmed; downloading`);
+    activeInfo = Info;
+    sendAppUpdateStatus({
+      state: 'downloading',
+      percent: 0,
+      ...(Simulated ? { simulated: true } : {}),
+    });
+    if (Simulated) {
+      runSimulatedDownload(Info);
+      return;
+    }
+    try {
+      if (squirrelOffer) {
+        const { FeedURL, Packages } = squirrelOffer;
+        squirrelOffer = null;
+        squirrelConfirmed = true;
+        squirrelReleaseInfo = Info;
+        setSquirrelFeed(FeedURL);
+        SquirrelUpdater.checkForUpdates();
+        pollSquirrelDownload(squirrelSession, Packages);
+        return;
+      }
+      if (!autoUpdater) throw new Error('The updater is not ready. Check for updates again.');
+      await autoUpdater.downloadUpdate();
+    } catch (e) {
+      Logger.error('Downloading the update failed:', e);
+      // electron-updater also reports a failed download as an 'error' event.
+      if (lastStatus?.state !== 'error') sendAppUpdateStatus(normalizeUpdaterError(e));
     }
   }
 
@@ -604,6 +782,9 @@ export function CreateAppUpdater(Options: AppUpdaterOptions): AppUpdaterManager 
       Logger.warn('AppUpdate:Check continuing despite macOS signing eligibility warning');
     }
 
+    checkSession++;
+    squirrelOffer = null;
+    squirrelConfirmed = false;
     sendAppUpdateStatus({ state: 'checking' });
     startCheckWatchdog();
 
@@ -628,19 +809,14 @@ export function CreateAppUpdater(Options: AppUpdaterOptions): AppUpdaterManager 
         const ChannelFeed = await resolveChannelFeed();
         activeSquirrelFeed = ChannelFeed ? ChannelFeed.FeedURL : SQUIRREL_FEED_URL;
         activeSquirrelTag = ChannelFeed ? ChannelFeed.Tag : null;
-        // Try both object and string forms for compatibility
-        try {
-          SquirrelUpdater.setFeedURL({ url: activeSquirrelFeed });
-        } catch {
-          // The string form older Electron releases took, which Electron still
-          // accepts at runtime but its typings no longer describe.
-          const LegacyUpdater: { setFeedURL(Feed: string | FeedURLOptions): void } =
-            SquirrelUpdater;
-          LegacyUpdater.setFeedURL(activeSquirrelFeed);
+        if (confirmation) {
+          await checkSquirrelForConfirmation();
+          return;
         }
+        setSquirrelFeed(activeSquirrelFeed);
         SquirrelUpdater.checkForUpdates();
       } catch (e) {
-        sendAppUpdateStatus({ state: 'error', error: String(e) });
+        sendAppUpdateStatus({ state: 'error', error: toErrorMessage(e) });
       }
       return;
     }
@@ -654,12 +830,16 @@ export function CreateAppUpdater(Options: AppUpdaterOptions): AppUpdaterManager 
           require('electron-updater') as typeof import('electron-updater');
         autoUpdater = updater;
         Logger.log('Initialized electron-updater in handleCheck()');
-        autoUpdater.autoDownload = true;
-        autoUpdater.autoInstallOnAppQuit = automaticUpdatesEnabled;
+        autoUpdater.autoDownload = !confirmation;
+        // A confirmed update is one the operator asked to have installed, so it
+        // does not wait for Install & Restart if the app is closed first (nor
+        // does it on Windows, where Squirrel has installed it by then).
+        autoUpdater.autoInstallOnAppQuit = automaticUpdatesEnabled || !!confirmation;
         autoUpdater.on('checking-for-update', () => sendAppUpdateStatus({ state: 'checking' }));
-        autoUpdater.on('update-available', (info: UpdateInfo) =>
-          sendAppUpdateStatus({ state: 'available', info })
-        );
+        autoUpdater.on('update-available', (info: UpdateInfo) => {
+          if (confirmation) void offerUpdate(info, `v${info.version}`);
+          else sendAppUpdateStatus({ state: 'available', info });
+        });
         autoUpdater.on('update-not-available', (info: UpdateInfo) =>
           sendAppUpdateStatus({ state: 'none', info })
         );
@@ -831,6 +1011,7 @@ export function CreateAppUpdater(Options: AppUpdaterOptions): AppUpdaterManager 
         getMainWindow = options.getMainWindow;
       }
       RPC.handle('AppUpdate:Check', handleCheck);
+      if (confirmation) RPC.handle('AppUpdate:Download', handleDownload);
       RPC.handle('AppUpdate:Install', handleInstall);
     },
     SetBeforeQuitForUpdate(Hook) {
@@ -840,7 +1021,7 @@ export function CreateAppUpdater(Options: AppUpdaterOptions): AppUpdaterManager 
     isSquirrelWindows,
     SetAutomaticUpdates(Enabled) {
       const Next = !!Enabled && app.isPackaged && !linuxUpdatesUnavailable();
-      if (autoUpdater) autoUpdater.autoInstallOnAppQuit = Next;
+      if (autoUpdater) autoUpdater.autoInstallOnAppQuit = Next || !!confirmation;
       if (Next === automaticUpdatesEnabled) return;
       automaticUpdatesEnabled = Next;
       clearAutomaticCheckTimers();
@@ -854,6 +1035,16 @@ export function CreateAppUpdater(Options: AppUpdaterOptions): AppUpdaterManager 
         runAutomaticCheck();
       }, AUTO_CHECK_INITIAL_DELAY_MS);
       autoCheckIntervalTimer = setInterval(runAutomaticCheck, AUTO_CHECK_INTERVAL_MS);
+    },
+    RefreshCriteria() {
+      try {
+        if (confirmation) confirmation.Refresh();
+      } catch (e) {
+        Logger.error('Failed to look at what the update needs again:', e);
+      }
+    },
+    IsAwaitingConfirmation() {
+      return !!lastStatus && lastStatus.awaitingConfirmation === true;
     },
     SetUpdateChannel(Value) {
       const Next = NormalizeUpdateChannel(Value);

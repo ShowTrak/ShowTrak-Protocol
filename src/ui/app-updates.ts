@@ -11,20 +11,35 @@
 // its progress rather than starting another, and a floating progress bar
 // (#APP_UPDATE_FLOAT) tracks it whenever the modal is closed.
 //
+// An app that confirms its updates (ShowTrak Server; the updater's `Confirm`)
+// stops at 'available' with `awaitingConfirmation`: the modal then shows the
+// notes, a row with a checkbox for each thing the update needs, and an Update
+// button that can be pressed once they are all ticked. An app that does not
+// needs neither of those elements in its markup.
+//
 // What differs between the apps is passed to CreateAppUpdates: the app's name
 // in the messages, its icon style, which buttons open the modal, its preload
 // API, how it closes its other modals, and anything it adds to the modal as it
 // opens (Timers' update-channel note).
-import type { AppUpdateStatus } from '@showtrak/protocol';
+import type { AppUpdateCriterion, AppUpdateStatus } from '@showtrak/protocol';
 import { HandleNonFatalError } from './errors';
+import { Safe } from './html';
 import { StyledGlyph, type IconStyle } from './icons';
 import { renderMarkdownSafe, sanitizeUpdateNotesHtml } from './markdown';
 
 /** The part of an app's preload API (`window.API`) the modal uses. */
 export interface AppUpdatesApi {
   CheckForAppUpdates(): Promise<unknown>;
+  /** Only for an app that confirms its updates. */
+  DownloadAppUpdate?(): Promise<unknown>;
   InstallAppUpdate(): Promise<unknown>;
   OnAppUpdateStatus(Callback: (Status: AppUpdateStatus) => void): unknown;
+}
+
+/** A button on the row of something an update needs, while it is not in order. */
+export interface AppUpdateCriterionAction {
+  Label: string;
+  Run: () => unknown;
 }
 
 /** What an app passes to CreateAppUpdates. */
@@ -45,6 +60,13 @@ export interface AppUpdatesOptions {
   CloseAllModals: () => unknown;
   /** Runs each time the modal opens, before it shows (Timers writes its channel note). */
   OnOpen?: () => void;
+  /** For what an update needs, by the criterion's Id: the button that helps to get it in order. */
+  CriterionActions?: Readonly<Record<string, AppUpdateCriterionAction>>;
+  /**
+   * An update that waits to be confirmed was found while the modal was closed
+   * (a background check). Called once for each version.
+   */
+  OnUpdateFound?: (Version: string) => void;
 }
 
 /** The modal's functions for one app (see CreateAppUpdates). */
@@ -63,7 +85,12 @@ export const APP_UPDATE_MODAL_ID = 'SHOWTRAK_MODAL_APP_UPDATE';
 // Circumference of the progress ring (2·π·r, r=22); matches the SVG/CSS.
 const RING_CIRCUMFERENCE = 2 * Math.PI * 22;
 
+function isAwaitingConfirmation(status: AppUpdateStatus | null): boolean {
+  return !!status && status.state === 'available' && status.awaitingConfirmation === true;
+}
+
 function isInProgress(status: AppUpdateStatus | null): boolean {
+  if (isAwaitingConfirmation(status)) return false;
   const st = status && status.state;
   return st === 'checking' || st === 'available' || st === 'downloading';
 }
@@ -95,6 +122,34 @@ export function ExtractReleaseNotes(info: AppUpdateStatus['info']): unknown {
   return raw || '';
 }
 
+/** The rows of what an update needs, each with a (read-only) checkbox. */
+export function BuildCriteriaHtml(
+  Criteria: readonly AppUpdateCriterion[],
+  Actions: Readonly<Record<string, AppUpdateCriterionAction>> = {}
+): string {
+  return Criteria.map((Criterion) => {
+    const Action = Criterion.Met ? undefined : Actions[Criterion.Id];
+    return `<div class="app-update-criterion${Criterion.Met ? ' is-met' : ''}">
+      <i class="app-update-criterion-check bi ${Criterion.Met ? 'bi-check-square-fill' : 'bi-square'}"
+        role="img" aria-label="${Criterion.Met ? 'Ready' : 'Not ready'}"></i>
+      <div class="app-update-criterion-text">
+        <div class="app-update-criterion-label">${Safe(Criterion.Label)}</div>
+        ${
+          Criterion.Detail
+            ? `<div class="app-update-criterion-detail">${Safe(Criterion.Detail)}</div>`
+            : ''
+        }
+      </div>
+      ${
+        Action
+          ? `<button type="button" class="btn btn-light btn-sm app-update-criterion-action"
+              data-criterion="${Safe(Criterion.Id)}">${Safe(Action.Label)}</button>`
+          : ''
+      }
+    </div>`;
+  }).join('');
+}
+
 /**
  * The Software Update modal for one app. Call it once, in the app's own
  * wire-app-updates module, and re-export what it returns. Touches nothing until
@@ -104,10 +159,15 @@ export function CreateAppUpdates(Options: AppUpdatesOptions): AppUpdates {
   const MODAL_ID = APP_UPDATE_MODAL_ID;
   const Done = StyledGlyph('bi-check-circle', Options.IconStyle);
   const Failed = StyledGlyph('bi-exclamation-triangle', Options.IconStyle);
+  const Found = StyledGlyph('bi-cloud-arrow-down', Options.IconStyle);
 
   // The most recent status from main, and the version of the update in flight.
   let latestStatus: AppUpdateStatus | null = null;
   let activeVersion = '';
+  // The version OnUpdateFound was last called for.
+  let announcedVersion = '';
+  // The release notes on screen, as they came.
+  let shownNotes = '';
 
   // Set the hero icon (a Bootstrap Icons glyph), optionally spinning it.
   function setIcon(icon: string, spin = false) {
@@ -141,20 +201,58 @@ export function CreateAppUpdates(Options: AppUpdatesOptions): AppUpdates {
 
   // Render the changelog into the notes panel (or hide it when there's nothing).
   // HTML notes are sanitized; Markdown notes go through the safe renderer.
-  function showNotes(info: AppUpdateStatus['info']) {
+  // `whenMissing` is shown in their place rather than hiding the panel.
+  function showNotes(info: AppUpdateStatus['info'], whenMissing = '') {
     const $wrap = $('#APP_UPDATE_NOTES_WRAPPER');
     const $notes = $('#APP_UPDATE_CHANGELOG');
     const notes = ExtractReleaseNotes(info);
-    if (!notes || typeof notes !== 'string') {
+    const missing = !notes || typeof notes !== 'string';
+    if (missing && !whenMissing) {
       $wrap.addClass('d-none');
       $notes.empty();
+      shownNotes = '';
       return;
     }
-    const looksHtml = /<\w+[^>]*>/.test(notes);
-    $notes.html(looksHtml ? sanitizeUpdateNotesHtml(notes) : renderMarkdownSafe(notes));
+    // Drawn only when they change: the rows above them can be redrawn while the
+    // notes are being read, which must not scroll them back to the top.
+    const text = missing ? whenMissing : notes;
+    if (text !== shownNotes) {
+      shownNotes = text;
+      if (missing) $notes.text(text);
+      else if (/<\w+[^>]*>/.test(text)) $notes.html(sanitizeUpdateNotesHtml(text));
+      else $notes.html(renderMarkdownSafe(text));
+    }
     const version = info && (info.version || info.tag);
     $('#APP_UPDATE_NOTES_VERSION').text(FormatUpdateVersion(version));
     $wrap.removeClass('d-none');
+  }
+
+  // The rows of what the update needs, and the button that starts it. Null hides
+  // both.
+  function showConfirmation(criteria: readonly AppUpdateCriterion[] | null) {
+    const $criteria = $('#APP_UPDATE_CRITERIA');
+    const $update = $('#APP_UPDATE_DOWNLOAD_BTN');
+    if (!criteria) {
+      $criteria.addClass('d-none').empty();
+      $update.addClass('d-none');
+      return;
+    }
+    $criteria
+      .html(BuildCriteriaHtml(criteria, Options.CriterionActions))
+      .toggleClass('d-none', criteria.length === 0);
+    $update.removeClass('d-none').prop('disabled', !criteria.every((c) => c.Met));
+  }
+
+  // Say once per version that a background check found an update to confirm.
+  function announceUpdate(status: AppUpdateStatus | null) {
+    if (!Options.OnUpdateFound || !isAwaitingConfirmation(status)) return;
+    if ($('#' + MODAL_ID).hasClass('show')) {
+      announcedVersion = activeVersion;
+      return;
+    }
+    if (!activeVersion || activeVersion === announcedVersion) return;
+    announcedVersion = activeVersion;
+    Options.OnUpdateFound(FormatUpdateVersion(activeVersion));
   }
 
   // Collapse the modal back to the neutral "checking" look before a fresh check.
@@ -166,7 +264,9 @@ export function CreateAppUpdates(Options: AppUpdatesOptions): AppUpdates {
     setProgress(null);
     $('#APP_UPDATE_NOTES_WRAPPER').addClass('d-none');
     $('#APP_UPDATE_CHANGELOG').empty();
+    shownNotes = '';
     $('#APP_UPDATE_INSTALL_BTN').addClass('d-none');
+    showConfirmation(null);
   }
 
   // Show the floating "Software Update" bar while an update is downloading and
@@ -176,7 +276,12 @@ export function CreateAppUpdates(Options: AppUpdatesOptions): AppUpdates {
     const $float = $('#APP_UPDATE_FLOAT');
     const modalOpen = $('#' + MODAL_ID).hasClass('show');
     const st = latestStatus && latestStatus.state;
-    if (!latestStatus || (st !== 'available' && st !== 'downloading') || modalOpen) {
+    if (
+      !latestStatus ||
+      (st !== 'available' && st !== 'downloading') ||
+      isAwaitingConfirmation(latestStatus) ||
+      modalOpen
+    ) {
       $float.addClass('d-none');
       return;
     }
@@ -227,12 +332,24 @@ export function CreateAppUpdates(Options: AppUpdatesOptions): AppUpdates {
     // Reset the transient bits every tick; each branch re-enables what it needs.
     $install.addClass('d-none');
     setProgress(null);
+    showConfirmation(isAwaitingConfirmation(payload) ? payload.criteria || [] : null);
 
     if (st === 'checking') {
       setIcon('bi-arrow-repeat', true);
       $status.text('Checking for updates...');
       $subtext.text('Contacting the update server.');
       setVersionBadge('');
+    } else if (isAwaitingConfirmation(payload)) {
+      const ready = (payload.criteria || []).every((c) => c.Met);
+      setIcon(Found);
+      $status.text('Update available');
+      $subtext.text(
+        ready
+          ? `Review what's new, then press Update.`
+          : 'Some things need doing before this update can be installed.'
+      );
+      setVersionBadge(payload.info && (payload.info.version || payload.info.tag));
+      showNotes(payload.info, 'The changelog could not be loaded. Check again to retry.');
     } else if (st === 'available') {
       const v = payload.info && (payload.info.version || payload.info.tag);
       setIcon('bi-arrow-repeat', true);
@@ -296,6 +413,25 @@ export function CreateAppUpdates(Options: AppUpdatesOptions): AppUpdates {
         .off('click')
         .on('click', () => startCheck());
 
+      // Update: download it, now that the notes and what it needs have been seen.
+      $('#APP_UPDATE_DOWNLOAD_BTN')
+        .off('click')
+        .on('click', async () => {
+          // Once: main's answer (progress, or the rows again) draws the button afresh.
+          $('#APP_UPDATE_DOWNLOAD_BTN').prop('disabled', true);
+          try {
+            await Options.Api().DownloadAppUpdate?.();
+          } catch (err) {
+            HandleNonFatalError('AppUpdate:Download', err);
+          }
+        });
+      $('#APP_UPDATE_CRITERIA')
+        .off('click')
+        .on('click', '[data-criterion]', function () {
+          const Action = Options.CriterionActions?.[String($(this).attr('data-criterion'))];
+          if (Action) void Action.Run();
+        });
+
       // Install & restart.
       $('#APP_UPDATE_INSTALL_BTN')
         .off('click')
@@ -328,6 +464,7 @@ export function CreateAppUpdates(Options: AppUpdatesOptions): AppUpdates {
           if (v) activeVersion = String(v);
           renderStatus(payload);
           renderFloatingProgress();
+          announceUpdate(payload);
         } catch (err) {
           HandleNonFatalError('AppUpdate:Status', err);
         }

@@ -119,11 +119,32 @@ export interface AppUpdateInfo {
 }
 
 /**
+ * One thing an app wants in order before an update may be installed, shown as a
+ * row with a checkbox in the Software Update modal.
+ */
+export interface AppUpdateCriterion {
+  /** What it is, for the app's own button on the row: 'minimum-client-version'. */
+  Id: string;
+  Label: string;
+  /** Whether it is in order. The update cannot be started until every one is. */
+  Met: boolean;
+  /** A line under the label: what is still to do, or what to know about it. */
+  Detail?: string;
+}
+
+/**
  * A self-update status, pushed from the main process to the renderer.
  * ShowTrak Server, ShowTrak Client and ShowTrak Timers all send this shape.
  */
 export interface AppUpdateStatus {
   state: AppUpdateState;
+  /**
+   * On 'available', from an app that asks first (ShowTrak Server): nothing is
+   * being downloaded, and nothing will be until the operator presses Update.
+   */
+  awaitingConfirmation?: boolean;
+  /** What the update needs, while it is awaiting confirmation. */
+  criteria?: AppUpdateCriterion[];
   /**
    * The release, while one is known. A 'downloading' tick carries the info the
    * 'available' status had, so a late listener can still name the version.

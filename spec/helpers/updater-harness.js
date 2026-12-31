@@ -28,6 +28,12 @@ function createFakeUpdater() {
       updater.checks++;
       return updater.checkImpl();
     },
+    downloads: 0,
+    downloadImpl: async () => [],
+    downloadUpdate() {
+      updater.downloads++;
+      return updater.downloadImpl();
+    },
     quitAndInstall(...args) {
       updater.installs.push(args);
     },
@@ -39,7 +45,7 @@ function createFakeUpdater() {
 }
 
 function createUpdaterHarness() {
-  const appState = { isPackaged: false };
+  const appState = { isPackaged: false, version: '2.0.0' };
   const current = { squirrel: new EventEmitter(), updater: createFakeUpdater() };
   const spawnCalls = [];
 
@@ -51,6 +57,7 @@ function createUpdaterHarness() {
           get isPackaged() {
             return appState.isPackaged;
           },
+          getVersion: () => appState.version,
         },
         get autoUpdater() {
           return current.squirrel;

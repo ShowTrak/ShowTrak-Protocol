@@ -15,6 +15,7 @@ name: Electron release
 # The jobs:
 #   ci-gate       waits for a green CI run of the commit
 #   preflight     refuses a release that cannot be right, before anything is built
+#                 (for the Server also: one that supports the wrong Clients)
 #   release-meta  version, product name and what was asked for
 #   make          builds the distributables on every platform
 #   e2e           the cross-repo end-to-end checks (Server and Client only)
@@ -389,6 +390,45 @@ jobs:
               fail "Version $VERSION would not come after $NEWER on Windows, which orders pre-releases as text: its shortcuts would keep starting $NEWER. Use a higher number with as many digits, or move to $NEXT."
             elif [ "$OLD_SPELLING" = false ] && ! two_digits "$SEMVER"; then
               fail "Version $VERSION: number a pre-release with two digits and no dot, for example $CORE-$(printf '%s%02d' "$WORD" "$NUMBER"). On Windows the shortcuts start the pre-release that comes last as text, so beta10 has to follow beta09, not beta9."
+            fi
+          fi
+
+          # The oldest Client a Server still supports, from the file it publishes
+          # with its release (see "Add what the update needs" in the release
+          # job). The rule (docs/client-support.md): the newest minor version of
+          # the Client and the two before it, so 3.30 while 3.32 is the newest.
+          # It moves up with the Client's releases, which nobody would think of
+          # while releasing a Server, so it is checked here. A stable Server goes
+          # by the Client's stable releases, a pre-release by all of them.
+          if [ "$E2E" = server ] && [ -f update-requirements.json ]; then
+            MINIMUM=$(jq -r '.minimumClientVersion // empty' update-requirements.json 2>/dev/null || true)
+            if ! [[ "$MINIMUM" =~ ^[0-9]+\.[0-9]+\.0$ ]]; then
+              fail "update-requirements.json has to name the oldest Client this Server supports as \"minimumClientVersion\": \"3.30.0\" (the first release of a minor version). It says \"$MINIMUM\"."
+            elif ! CLIENTS=$(api "repos/ShowTrak/ShowTrakClient/releases?per_page=100"); then
+              exit 1
+            else
+              # The newest three minor versions, newest first, as 3.32.0.
+              SUPPORTED=$(jq -r --arg pre "$PRERELEASE" '
+                [ .[]? | select(.draft != true)
+                  | select($pre == "true" or (.prerelease != true and (.tag_name | contains("-") | not)))
+                  | .tag_name | capture("^v(?<major>[0-9]+)\\.(?<minor>[0-9]+)\\.")
+                  | [(.major | tonumber), (.minor | tonumber)] ]
+                | unique | reverse | .[0:3][] | "\(.[0]).\(.[1]).0"' <<<"${CLIENTS:-[]}")
+              NEWEST=$(head -n 1 <<<"$SUPPORTED")
+              OLDEST=$(tail -n 1 <<<"$SUPPORTED")
+              # True when version $1 comes before version $2.
+              before() {
+                [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" = "$1" ]
+              }
+              if [ -z "$NEWEST" ]; then
+                fail "No published ShowTrak Client release was found to compare minimumClientVersion ($MINIMUM) with."
+              elif before "$MINIMUM" "$OLDEST"; then
+                fail "This Server says it supports Clients from $MINIMUM, but only the newest three minor versions are supported, and those are now ${SUPPORTED//$'\n'/, }. Raise minimumClientVersion to $OLDEST in update-requirements.json and in src/common/client-support.ts (see docs/client-support.md in ShowTrak-Protocol)."
+              elif before "$NEWEST" "$MINIMUM"; then
+                fail "This Server needs Clients from $MINIMUM, and the newest published one is ${NEWEST%.0}: nobody could update their clients far enough to install it. Publish the Client first, or lower minimumClientVersion."
+              else
+                echo "Supports Clients from $MINIMUM (published: ${SUPPORTED//$'\n'/, })."
+              fi
             fi
           fi
 
@@ -960,6 +1000,21 @@ jobs:
           fs.writeFileSync(outputPath, manifest, 'utf8');
           console.log(`Generated ${outputPath} for ${zipName}`);
           NODE
+
+      # What has to be in order before an app updates itself to this release: for
+      # the Server, the oldest Client it supports. The installed app reads this
+      # file from the release before it offers the Update button (see
+      # src/electron-main/update-confirmation.ts), so it is published as it is
+      # in the app's repository. An app without the file asks for nothing.
+      - name: Add what the update needs
+        run: |
+          if [ -f update-requirements.json ]; then
+            jq -e 'type == "object"' update-requirements.json >/dev/null
+            cp update-requirements.json release-artifacts/
+            cat update-requirements.json
+          else
+            echo "This app has no update-requirements.json."
+          fi
 
       # Notes are built from the commits since the previous release rather than
       # from GitHub's generated notes: those are assembled from merged pull
