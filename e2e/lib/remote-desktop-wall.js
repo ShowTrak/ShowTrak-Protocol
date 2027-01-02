@@ -1,5 +1,5 @@
 'use strict';
-// The wall of client screens, for the Remote Desktop checks (./remote-desktop.js):
+// The wall of client screens (Multiview), for the Remote Desktop checks (./remote-desktop.js):
 // it opens in a window of its own, shows what is on the client's screen, asks for
 // nothing that is not being looked at, and opens a client live. `run` is the
 // RemoteDesktopChecks of that file.
@@ -10,14 +10,28 @@ const V = require('./remote-desktop-viewer');
 
 const WALL = /remote-desktop-wall\.html/;
 
-/** A click on a tile opens that client live, in the same window. */
+/** A double click on a tile opens that client live, in the same window. One selects it. */
 async function checkLiveFromWall(run, wall) {
   const { checks, screen } = run;
+  // It is selected already when something was done with it in the main window.
+  const selected = () => wall.evaluate(`!!document.querySelector('.screen-tile.is-selected')`);
+  const before = await selected();
   await wall.evaluate(`document.querySelector('.screen-tile-open').click()`);
+  const other = await U.poll(async () => (await selected()) !== before, 3000, 100);
+  checks.add('a click on a tile selects the client, or lets it go again', !!other, { before });
+  await wall.evaluate(`(() => {
+    const tile = document.querySelector('.screen-tile-open');
+    tile.click();
+    tile.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  })()`);
   const viewer = await V.openViewer(run.devtools, { url: WALL, root: '#WALL_LIVE_VIEW' });
   try {
     const shown = await viewer.untilShows(screen.monitors[0], 20000);
-    checks.add('a click on a tile opens the client live', shown !== null, await viewer.state());
+    checks.add(
+      'a double click on a tile opens the client live',
+      shown !== null,
+      await viewer.state()
+    );
     await viewer.evaluate(`document.querySelector('#WALL_BACK').click()`);
   } finally {
     viewer.close();
@@ -37,15 +51,12 @@ async function checkWall(run) {
   const wall = await openSession(run.devtools, WALL);
   try {
     // The page is there before its script has filled it.
-    await U.poll(() => wall.evaluate(`!!document.querySelector('#WALL_INTERVAL option')`), 10000);
+    await U.poll(() => wall.evaluate(`!!document.querySelector('.screen-tile')`), 10000);
     await wall.evaluate(`(() => {
       window.__stStills = [];
       window.API.OnRemoteDesktopStill((s) =>
         window.__stStills.push({ screen: s.ScreenNumber, bytes: s.Image ? s.Image.length : 0, error: s.Error })
       );
-      const interval = document.querySelector('#WALL_INTERVAL');
-      interval.value = '1';
-      interval.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     const [monitor] = screen.monitors;
     const corners = () =>
@@ -69,7 +80,15 @@ async function checkWall(run) {
         fs.writeFileSync(file, Buffer.from(data, 'base64'));
       },
     });
-    await run.noneRunning('pictures for the wall take no process on the client', 0);
+    await run.noneRunning('pictures for the wall take no capture of a session', 0);
+    if (process.platform !== 'win32') {
+      const { stills: taking } = V.clientProcesses(stack);
+      checks.add(
+        'one small program on the client takes them',
+        taking.length === (run.hasProgram() ? 1 : 0),
+        taking
+      );
+    }
 
     // How many come in, and how much the client sends, over the same time.
     const over = async (ms) => {

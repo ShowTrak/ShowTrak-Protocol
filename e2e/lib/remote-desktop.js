@@ -46,6 +46,8 @@ const SECRET = `st-secret-${process.pid}`;
 // use any more: the code it loaded, and what Chromium keeps of a still. A session
 // that stayed behind is ten times that.
 const GROWN_MB = 40;
+// The Client keeps what takes the small pictures for a minute and a half after the last.
+const STILLS_GO_MS = 100000;
 
 class RemoteDesktopChecks {
   constructor({ stack, checks, devtools, result }) {
@@ -622,7 +624,7 @@ class RemoteDesktopChecks {
       /^Opened Remote Desktop on /,
       ...(this.hasProgram() ? [/^Took control of /, /^Let go of control of /] : []),
       /^Remote Desktop session on .* ended$/,
-      /^Opened the wall of client screens$/,
+      /^Opened Multiview$/,
     ].filter((line) => !lines.some((text) => line.test(text)));
     checks.add('the audit log says what was opened, taken and ended', missing.length === 0, {
       missing: missing.map(String),
@@ -739,6 +741,9 @@ class RemoteDesktopChecks {
     await this.closeTab();
     await this.checkAudit();
     await this.noneRunning('at the end nothing of it runs on the client');
+    if (process.platform === 'win32') return;
+    const gone = await U.poll(() => !V.clientProcesses(stack).stills.length, STILLS_GO_MS, 500);
+    checks.add('what took the small pictures for the wall is gone as well', !!gone);
   }
 
   finish() {

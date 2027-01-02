@@ -112,6 +112,16 @@ async function checkBar(run) {
     await viewer.click('view');
     await viewer.until((now) => !now.inControl);
   }
+  await viewer.pointAt(picture);
+  await U.sleep(3000);
+  const first = await viewer.state();
+  const err = await run.setSetting('UI_REMOTE_DESKTOP_PIN_TOOLBAR', false);
+  const gone = await viewer.until((now) => !now.island, 8000);
+  checks.add(
+    'it is pinned from the start, until Preferences say otherwise',
+    first.island && !err && !!gone,
+    { first, err }
+  );
   await viewer.click('pin');
   await viewer.pointAt(picture);
   await U.sleep(3000);

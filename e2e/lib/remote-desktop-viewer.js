@@ -75,15 +75,21 @@ async function startScreen(stack) {
   };
 }
 
-/** The Client's processes: Remote Desktop's own, all of them, and their memory. */
+/**
+ * The Client's processes: Remote Desktop's own, all of them, and their memory. What takes
+ * the small pictures for the wall stays for a while after the last one, so it is told
+ * apart (`stills`) and not counted in the rest.
+ */
 function clientProcesses(stack) {
   const pids = [stack.clientLaunch.pid, ...A.descendants(stack.clientLaunch.pid)];
-  const all = pids
+  const found = pids
     .map((pid) => {
       const res = spawnSync('ps', ['-ww', '-o', 'args=', '-p', String(pid)], { encoding: 'utf8' });
       return { pid, command: (res.stdout || '').trim() };
     })
     .filter((entry) => entry.command && !/<defunct>/.test(entry.command));
+  const isStills = ({ command }) => /showtrak-desktop stills/.test(command);
+  const all = found.filter((entry) => !isStills(entry));
   const kind = ({ command }) =>
     (/--utility-sub-type=(\S+)/.exec(command) || /--type=(\S+)/.exec(command) || [])[1] || 'main';
   let kb = 0;
@@ -97,6 +103,7 @@ function clientProcesses(stack) {
   }
   return {
     kinds: all.map(kind).sort(),
+    stills: found.filter(isStills).map(({ command }) => command.slice(0, 400)),
     remoteDesktop: all
       .filter(({ command }) => /--remote-desktop-host|showtrak-desktop/.test(command))
       .map(({ command }) => command.slice(0, 400)),

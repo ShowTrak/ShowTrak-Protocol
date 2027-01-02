@@ -141,7 +141,7 @@ Taking control needs the Client's own program, which is written in Rust and is n
 part of `npm run build`: run `npm run build:native` in the Client once (`prepare.js`
 does, where there is Rust). Without it those checks are skipped. The run also leaves
 `remote-desktop-*.png` in its work dir: the Server's window with a live session, in
-control, the client in a window of its own, and the wall.
+control, the client in a window of its own, and the wall (Multiview).
 
 What it is like on a bad line is measured by hand, not in CI. The client is put into
 a network namespace behind a pair of virtual interfaces that `tc netem` slows down;
