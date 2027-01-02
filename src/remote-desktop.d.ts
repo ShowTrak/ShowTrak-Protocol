@@ -328,8 +328,8 @@ export interface RemoteDesktopExitPush {
 /** What the wall is showing now: replaces what it asked for before. */
 export interface RemoteDesktopWallRequest {
   Tiles: { UUID: string; ScreenNumber?: number | null }[];
-  /** Seconds between two pictures of one client: 1 or more. */
-  IntervalSeconds: number;
+  /** Milliseconds between two pictures of one client: 100 to 30000. */
+  IntervalMs: number;
   /** Pixels a tile is drawn at. */
   MaxWidth: number;
   MaxHeight: number;

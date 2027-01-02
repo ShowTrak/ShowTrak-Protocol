@@ -111,7 +111,8 @@ decides what they type.
 cannot be. It reads JSON lines on its standard input and writes JSON lines on its
 standard output. It ends when its input does.
 
-- `showtrak-desktop input` (macOS, Linux): replays input. The first line is
+- `showtrak-desktop input` (macOS, Linux): replays input for the Client's own capture
+  host. The first line is
   `{"t":"init","bounds":{"x","y","width","height"}}`, the monitor in the system's
   own input coordinates. Then `{"t":"input","events":[...]}` and `{"t":"release"}`.
 - `showtrak-desktop watch` (Linux on X11): says when a monitor changes, so that a
@@ -121,11 +122,12 @@ standard output. It ends when its input does.
   shape. After that nothing is reported until it is asked again. The Client starts it
   when the screen first comes to rest, and it goes with the session. Without it, or once
   it has stopped, the capture never rests. Nothing of this reaches the server.
-- `showtrak-desktop session` (Windows): the whole picture source. The first line is
+- `showtrak-desktop session` (Windows, macOS): the whole picture source. The first line is
   `{"t":"start","url","token","certificate","bounds","preset","allowControl"}`
-  (`certificate` is PEM, `bounds` physical pixels on the virtual desktop). Then `{"t":"allow-control","on"}` and `{"t":"stop","reason"}` (`reason` is optional). The Client's own capture host on macOS and Linux takes the same messages, with the Electron display id as `display` in `start`.
+  (`certificate` is PEM, `bounds` physical pixels on the virtual desktop, and points on macOS). Then `{"t":"allow-control","on"}` and `{"t":"stop","reason"}` (`reason` is optional). The Client's own capture host (Linux, and a Mac without this program) takes the same messages, with the Electron display id as `display` in `start`.
 - `showtrak-desktop session --service` (Windows): the same to its caller, run by the
   desktop service instead, which can also show UAC prompts and the lock screen. When the service is missing, does not answer or holds another certificate, it falls back to a plain session and says so on standard error.
+- `showtrak-desktop release` (Windows, macOS): lets go of every key and button that is down. The Client runs it when a session ended without its `exit` line.
 - `showtrak-desktop service install --certificate-file <pem> --user <sid>`, `service uninstall` and `service status` (Windows). `status` needs no rights and prints one line: `t`, `state` (`installed` or `not-installed`), `version`, `programVersion`, `certificateSha256`, `user`, `running`.
 
 Exit codes: 0 done, 1 failed, 2 wrong arguments, 5 no administrator rights.

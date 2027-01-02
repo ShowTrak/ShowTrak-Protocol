@@ -736,6 +736,17 @@ export interface ClientView {
    */
   RemoteDesktop?: ClientRemoteDesktopView | null;
   /**
+   * Whether its screen could be seen when it was last connected. Only in the desktop
+   * window, and absent on servers before 3.38.1.
+   */
+  RemoteDesktopSeen?: boolean;
+  /**
+   * Which of its screens Multiview shows, and which one Remote Desktop opens: a
+   * `ScreenNumber`, or null for its primary one. Absent on servers before 3.38.1.
+   */
+  MultiviewScreen?: number | null;
+  RemoteDesktopScreen?: number | null;
+  /**
    * Whether its files can be looked through, and why not when they cannot. Absent on
    * servers before 3.38.1, and null for a client that says nothing of it.
    */
